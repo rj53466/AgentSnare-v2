@@ -1,0 +1,40 @@
+name: Phase 1 checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  honeypot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt httpx
+      - name: Check attacker-facing content
+        run: python test_no_tells.py
+      - name: Run Phase 1 backend checks
+        run: |
+          python test_catchall.py
+          python test_orbital_ingest.py
+          python test_auth_cookie.py
+          python test_siem_settings.py
+          python test_maze_variety.py
+
+  orbital:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: orbital-systems
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --omit=dev
+      - run: node --test server/containment.test.mjs

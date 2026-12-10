@@ -141,6 +141,8 @@ The dashboard UI (`dashboard-pro/dist`) and Orbital UI (`orbital-systems/dist`) 
 
 Orbital's fictional employee demo login is disabled by default. To enable one employee for a demo, set `ORBITAL_DEMO_EMAIL` to a seeded non-admin employee and `ORBITAL_DEMO_PASSWORD` to a unique password of 16–72 UTF-8 bytes before starting the stack. The bait admin login issues only a deception cookie.
 
+When Orbital contains a visitor, it attaches up to 24 recent requests from the previous five minutes to the session timeline. The in-memory window holds timestamps, methods and paths. It excludes query strings, request bodies and credentials from headers. Trusted JA3 separates fingerprints behind the same IP and keeps rotating user agents on the same cookieless session.
+
 ## 6. Configuration
 
 No configuration is needed for the demo. `run.ps1` generates a new `AGENTSNARE_SECRET` and ingest token on every launch. **There are no default credentials.**
