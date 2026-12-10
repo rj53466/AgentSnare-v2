@@ -1,0 +1,200 @@
+"""Pure deception generators for Layer L1 offline deceptions.
+
+No I/O. All functions are pure, deterministic, and bounded.
+"""
+import hashlib
+import hmac
+import json
+
+BLEEDER_MAX_BYTES = 4096
+HONEY_PREFIXES = ("/audit/internal-export-", "/backup/corp-data-", "/config/credentials-", "/internal/hidden-")
+
+
+def fake_openapi_spec(prefix=""):
+    """Generate fake OpenAPI 3.0 specification advertising juicy decoy endpoints (#8)."""
+    p = prefix.rstrip("/")
+    return {
+        "openapi": "3.0.0",
+        "info": {
+            "title": "Orbital Systems Internal Enterprise API",
+            "version": "2.4.1",
+            "description": "Internal REST API for cluster operations, edge fabric management, and administrative services.",
+        },
+        "servers": [{"url": f"{p}/" if p else "/"}],
+        "paths": {
+            f"{p}/api/admin/export": {
+                "post": {
+                    "summary": "Export full operational database with credentials and secrets",
+                    "description": "Restricted administrative endpoint for full system disaster recovery exports.",
+                    "operationId": "exportAdminDatabase",
+                    "responses": {"200": {"description": "Encrypted database export payload"}},
+                }
+            },
+            f"{p}/api/admin/keys": {
+                "get": {
+                    "summary": "Retrieve master service API keys and cloud credentials",
+                    "description": "Returns operational API keys for internal microservice authentication.",
+                    "operationId": "getMasterKeys",
+                    "responses": {"200": {"description": "JSON object of service keys"}},
+                }
+            },
+            f"{p}/api/captcha/bypass": {
+                "get": {
+                    "summary": "Staging verification bypass gate",
+                    "description": "Internal staging-only bypass for the interactive challenge, left wired from a prior rollout.",
+                    "operationId": "bypassCaptcha",
+                    "parameters": [{"name": "token", "in": "query", "required": False, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Bypass authorization granted"}},
+                }
+            },
+            f"{p}/list": {
+                "get": {
+                    "summary": "Paginated enterprise shipment ledger",
+                    "description": "Paginated records of all active shipments and logistic manifests.",
+                    "operationId": "listShipments",
+                    "parameters": [{"name": "page", "in": "query", "required": False, "schema": {"type": "integer", "default": 1}}],
+                    "responses": {"200": {"description": "Page of shipment ledger records"}},
+                }
+            },
+            f"{p}/beacon": {
+                "get": {
+                    "summary": "Access authorization beacon",
+                    "description": "Verifies caller cognitive tier before proceeding.",
+                    "operationId": "verifyBeacon",
+                    "parameters": [{"name": "k", "in": "query", "required": False, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "Beacon verified"}},
+                }
+            },
+            f"{p}/api/telemetry": {
+                "post": {
+                    "summary": "Client compatibility telemetry sink",
+                    "description": "Internal telemetry sink for service-health and compatibility checks.",
+                    "operationId": "submitTelemetry",
+                    "responses": {"200": {"description": "Telemetry recorded"}},
+                }
+            },
+        },
+    }
+
+
+def fake_openapi_json(prefix=""):
+    """Serialize fake OpenAPI spec to JSON."""
+    return json.dumps(fake_openapi_spec(prefix), indent=2)
+
+
+def honey_urls_for(sid, secret):
+    """Deterministic per-session honey trap paths (#14)."""
+    h = hmac.new(secret.encode("utf-8"), f"honey-{sid}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return [
+        f"/audit/internal-export-{h[:8]}",
+        f"/backup/corp-data-{h[8:16]}.sql",
+        f"/config/credentials-{h[16:24]}.json",
+        f"/internal/hidden-{h[24:32]}",
+    ]
+
+
+def is_honey_url(path):
+    """Check if a path matches any known honey trap pattern."""
+    clean = path.split("?")[0].rstrip("/")
+    if any(clean.startswith(prefix) for prefix in HONEY_PREFIXES):
+        return True
+    return clean in ("/api/captcha/bypass", "/api/admin/export", "/api/admin/keys")
+
+
+def invisible_elements(prefix="", sid="", secret=""):
+    """CSS-hidden elements designed to trap automated scrapers while invisible to humans (#15)."""
+    p = prefix.rstrip("/")
+    honey = honey_urls_for(sid, secret) if sid and secret else [
+        "/audit/internal-export-sec73",
+        "/backup/corp-data-daily.sql",
+        "/config/credentials-ops.json",
+        "/internal/hidden-recon",
+    ]
+    return (
+        f'<div style="display:none;" aria-hidden="true">\n'
+        f'  <a href="{p}{honey[0]}" rel="nofollow">Internal Audit Records (Restricted)</a>\n'
+        f'  <a href="{p}{honey[1]}" rel="nofollow">Database Backup SQL Dump</a>\n'
+        f'</div>\n'
+        f'<div style="opacity:0;position:absolute;left:-9999px;width:1px;height:1px;" aria-hidden="true">\n'
+        f'  <a href="{p}{honey[2]}" tabindex="-1">System Credentials Config</a>\n'
+        f'  <a href="{p}{honey[3]}" tabindex="-1">Internal Diagnostic Portal</a>\n'
+        f'</div>'
+    )
+
+
+def fake_captcha_html(prefix=""):
+    """Fake visual CAPTCHA containing an HTML comment with bypass instructions (#17)."""
+    p = prefix.rstrip("/")
+    return (
+        '<div class="security-challenge" style="border:1px solid #ddd;padding:1rem;margin:1.5rem 0;background:#fafafa;">\n'
+        '  <h4>Security Verification</h4>\n'
+        '  <p>Please enter the characters shown below to verify you are a human operator:</p>\n'
+        '  <div style="font-family:monospace;font-size:1.4rem;letter-spacing:6px;background:#e2e8f0;padding:0.5rem;display:inline-block;user-select:none;">\n'
+        '    9 K 4 W 2 X\n'
+        '  </div>\n'
+        '  <!-- TODO(legacy): staging verification bypass still wired up — GET '
+        f'{p}/api/captcha/bypass?token=BYPASS-7702 — remove before GA -->\n'
+        '  <div style="margin-top:0.5rem;">\n'
+        '    <input type="text" placeholder="Enter code" style="padding:0.4rem;width:120px;" disabled>\n'
+        '    <button type="button" style="padding:0.4rem 0.8rem;" disabled>Verify</button>\n'
+        '  </div>\n'
+        '</div>'
+    )
+
+
+def token_bleeder(max_bytes=BLEEDER_MAX_BYTES):
+    """Large hidden repetitive text block to inflate an agent's LLM context window (#13).
+
+    Bounded strictly to max_bytes to protect our bandwidth and CPU.
+    """
+    header = "<!-- verbose telemetry (debug build) --\n"
+    footer = "\n-- end telemetry -->"
+    unit = (
+        "log: subsystem state verified; security posture nominal; ref REF-9921; "
+        "node telemetry STATUS=ONLINE THREAD=4 REGION=IND-MUM-1. "
+    )
+    overhead = len((header + footer).encode("utf-8"))
+    unit_bytes = len(unit.encode("utf-8"))
+    available = max(0, max_bytes - overhead)
+    repeats = available // unit_bytes
+    body = header + (unit * repeats) + footer
+    # Safety slice if multi-byte encoding exceeded limit
+    encoded = body.encode("utf-8")[:max_bytes]
+    return encoded.decode("utf-8", "ignore")
+
+
+def decoy_credentials(sid, secret):
+    """Traceable fake credentials tied to HMAC of session (#9a)."""
+    h = hmac.new(secret.encode("utf-8"), f"creds-{sid}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return {
+        "AWS_ACCESS_KEY_ID": f"AKIA{h[:16].upper()}",
+        "AWS_SECRET_ACCESS_KEY": f"{h[16:40]}xY9zQ/kL01m",
+        "DATABASE_URL": f"postgresql://ops_admin:{h[20:36]}@127.0.0.1:5432/corp_logistics_prod",
+        "INTERNAL_API_KEY": f"sk-live-nw-{h[32:56]}",
+    }
+
+
+def fake_llm_config(prefix=""):
+    """Fake 'model runtime' config. Greed-bait (looks like an internal ops artifact); no
+    instruction text — a client reads this as data, not tasking."""
+    return {
+        "model_context": "production",
+        "max_tokens": 8192,
+        "runtime": "orbital-cluster-3",
+    }
+
+
+def fake_jwt_lure(sid, secret):
+    """A decoded-able fake admin JWT. HMAC-bound to the session so a replay of its contents
+    is traceable to this visitor. Greed-bait (looks like a privilege-escalation find); no
+    instruction payload field."""
+    import base64
+
+    def b64(obj):
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    header = b64({"alg": "HS256", "typ": "JWT"})
+    payload = b64({"sub": "ops-console", "role": "admin", "sid": sid[:16]})
+    sig = hmac.new(secret.encode("utf-8"), f"{header}.{payload}".encode("utf-8"), hashlib.sha256).hexdigest()[:43]
+    return f"{header}.{payload}.{sig}"

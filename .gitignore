@@ -1,0 +1,58 @@
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# --- Node ---
+node_modules/
+*.tsbuildinfo
+dashboard-react/vite.config.js.timestamp-*
+orbital-systems/vite.config.ts.timestamp-*
+
+# --- Runtime state (generated on every run; never commit) ---
+app.db*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
+siem_events.log
+*.pid
+
+# --- Secrets / credentials / auth state ---
+.env
+.env.*
+!.env.example
+.agentsnare_secret
+dashboard-react/admin_auth.json
+dashboard-react/.mfa_key
+dashboard-react/.mfa_key.*
+dashboard-react/admin_auth.json.*
+certs/*.pem
+certs/*.key
+certs/*.crt
+*.pfx
+*.p12
+
+# --- Local screenshots / artifacts / notes ---
+orbital-systems/artifacts/
+orbital-systems/handoff.md
+*.png.local
+*.local
+*.bak
+eval/results/
+HANDOFF.md
+
+# --- Editor / OS ---
+.vscode/
+.idea/
+.claude/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Stray TLS/debug captures ---
+*.bin

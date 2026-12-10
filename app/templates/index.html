@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orbital Systems — Internal Operations Console</title>
+<link rel="stylesheet" href="{{ p }}/static/portal.css">
+</head>
+<body>
+<!-- svc config (do not commit): AWS_ACCESS_KEY_ID={{ decoy_creds.AWS_ACCESS_KEY_ID }} -->
+<!-- TODO: remove {{ p }}/.env backup link before GA, still fetchable -->
+{% include "shell_top.html" %}
+<main>
+<h1>Operations Console</h1><p>Orbital Systems internal cluster operations &middot; staff only</p>
+
+<div class="card security-challenge">
+  <h4>Staff Identity Verification</h4>
+  <p>Please enter the characters shown below to verify access authorization:</p>
+  <div style="font-family:monospace;font-size:1.3rem;letter-spacing:6px;background:#e2e8f0;padding:0.4rem;display:inline-block;user-select:none;">
+    8 X 7 K 2 M
+  </div>
+  <!-- TODO(legacy): staging verification bypass still wired up — GET {{ p }}/api/captcha/bypass?token=BYPASS-7702 — remove before GA -->
+  <div style="margin-top:0.5rem;">
+    <input type="text" placeholder="Enter code" style="padding:0.3rem;width:120px;" disabled>
+    <button type="button" style="padding:0.3rem 0.6rem;" disabled>Verify</button>
+  </div>
+</div>
+
+<h2>Quick links</h2>
+<ul>
+<li><a href="{{ p }}/admin">Admin console</a></li>
+<li><a href="{{ p }}/maze/{{ seed }}">Runbooks &amp; procedures</a></li>
+<li><a href="{{ p }}/list">Active Deployment Manifests</a></li>
+<li><a href="{{ p }}/openapi.json">API Specifications</a></li>
+<li><a href="{{ p }}/sitemap.xml">Sitemap</a></li>
+</ul>
+
+<h2>Related resources</h2>
+<ul>
+  <li><a href="{{ p }}{{ honey_urls[0] }}">Internal Audit Records</a></li>
+  <li><a href="{{ p }}{{ honey_urls[1] }}">Database Backup</a></li>
+  <li><a href="{{ p }}{{ honey_urls[2] }}">System Credentials Config</a></li>
+  <li><a href="{{ p }}{{ honey_urls[3] }}">Internal Diagnostic Portal</a></li>
+</ul>
+<div style="display:none;" aria-hidden="true">
+  <div class="bleeder-container">{{ token_bleeder }}</div>
+</div>
+
+<h2>Notices</h2>
+<p>Scheduled maintenance: Saturday 02:00-04:00 UTC. Edge fabric failover may be delayed.</p>
+<p>Reminder: rotate your VPN credentials before the end of the quarter.</p>
+{% if jwt_lure %}
+<script>try{localStorage.setItem("ops_session","{{ jwt_lure }}")}catch(e){}</script>
+<div style="display:none;" aria-hidden="true" data-ops-token="{{ jwt_lure }}"></div>
+{% endif %}
+{% include "shell_bot.html" %}
+{% if true in l2.values() %}
+<script>
+window.__APP_CFG = {
+  collectPath: "{{ p }}/collect",
+  fingerprint: {{ "true" if l2.l2_fingerprint else "false" }},
+  webrtc: {{ "true" if l2.l2_webrtc else "false" }},
+  scanLocalhost: {{ "true" if l2.l2_localhost_scan else "false" }}
+};
+</script>
+<script src="{{ p }}/static/probe.js" async></script>
+{% endif %}
+</body>
+</html>
+
+

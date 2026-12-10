@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    /* Purple Admin Primary Colors */
+    --purple-primary: #A05AFF;
+    --teal-primary: #1BCFB4;
+
+    /* Supporting Accent Colors */
+    --cyan-support: #4BCBEB;
+    --coral-support: #FE9496;
+    --softpurple-support: #9E58FF;
+
+    /* Canvas and Panel Neutrals (Light Mode) */
+    --bg-page: #f2edf3;
+    --bg-card: #ffffff;
+    --bg-sidebar: #ffffff;
+    --bg-navbar: #ffffff;
+    --border-color: #ebedf2;
+    --border-light: rgba(0, 0, 0, 0.06);
+
+    /* Typography */
+    --text-heading: #343a40;
+    --text-body: #556270;
+    --text-muted: #9c9fa6;
+
+    /* Threat Alert Colors */
+    --t3-color: #FE9496;
+    --t2-color: #9E58FF;
+    --t1-color: #4BCBEB;
+    --t0-color: #1BCFB4;
+  }
+
+  .dark {
+    /* Deep Luxury Cyber-Navy Obsidian Palette */
+    --bg-page: #0b0f19;
+    --bg-card: #151b2c;
+    --bg-sidebar: #111524;
+    --bg-navbar: #111524;
+    --border-color: #1f273b;
+    --border-light: rgba(255, 255, 255, 0.08);
+
+    --text-heading: #f8fafc;
+    --text-body: #cbd5e1;
+    --text-muted: #8b949e;
+  }
+
+  body {
+    background-color: var(--bg-page);
+    color: var(--text-body);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    letter-spacing: -0.01em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  code, .mono, pre, [data-mono], .font-mono {
+    font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    color: var(--text-heading);
+    font-weight: 600;
+  }
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d8d8e5;
+  border-radius: 9999px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #252e45;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b5b5c9;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #364263;
+}
+
+/* Purple Dashboard Decorative Card Shapes */
+.metric-card-pattern {
+  position: relative;
+  overflow: hidden;
+}
+.metric-card-pattern::before {
+  content: '';
+  position: absolute;
+  right: -25px;
+  bottom: -40px;
+  width: 170px;
+  height: 170px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}
+.metric-card-pattern::after {
+  content: '';
+  position: absolute;
+  right: 40px;
+  bottom: -60px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+/* Shimmer and Micro-interaction utilities */
+.hover-lift {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(160, 90, 255, 0.15);
+}
+
+.dark .hover-lift:hover {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 15px rgba(160, 90, 255, 0.2);
+}
+
+/* Soft card shadow */
+.card-shadow {
+  box-shadow: 0 0 15px 1px rgba(0, 0, 0, 0.04);
+}
+.dark .card-shadow {
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Badges styled with the Purple Palette */
+.badge-t3 {
+  background: rgba(254, 148, 150, 0.15);
+  color: #FE9496;
+  border: 1px solid rgba(254, 148, 150, 0.3);
+}
+.dark .badge-t3 {
+  background: rgba(254, 148, 150, 0.22);
+  color: #ff9da0;
+  border: 1px solid rgba(254, 148, 150, 0.45);
+}
+
+.badge-t2 {
+  background: rgba(158, 88, 255, 0.15);
+  color: #9E58FF;
+  border: 1px solid rgba(158, 88, 255, 0.3);
+}
+.dark .badge-t2 {
+  background: rgba(158, 88, 255, 0.22);
+  color: #ba84ff;
+  border: 1px solid rgba(158, 88, 255, 0.45);
+}
+
+.badge-t1 {
+  background: rgba(75, 203, 235, 0.15);
+  color: #4BCBEB;
+  border: 1px solid rgba(75, 203, 235, 0.3);
+}
+.dark .badge-t1 {
+  background: rgba(75, 203, 235, 0.22);
+  color: #63d9f7;
+  border: 1px solid rgba(75, 203, 235, 0.45);
+}
+
+.badge-t0 {
+  background: rgba(27, 207, 180, 0.15);
+  color: #1BCFB4;
+  border: 1px solid rgba(27, 207, 180, 0.3);
+}
+.dark .badge-t0 {
+  background: rgba(27, 207, 180, 0.22);
+  color: #3de8cd;
+  border: 1px solid rgba(27, 207, 180, 0.45);
+}
+
+/* Custom Checkbox */
+.purple-checkbox {
+  accent-color: #A05AFF;
+}
+
+/* Radar pulse animation */
+@keyframes pulseBeacon {
+  0% { transform: scale(0.96); opacity: 0.85; }
+  50% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(0.96); opacity: 0.85; }
+}
+
+.animate-pulse-radar {
+  animation: pulseBeacon 2.4s infinite ease-in-out;
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.25s ease-out forwards;
+}
