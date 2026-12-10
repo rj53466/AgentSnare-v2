@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         AGENTSNARE_INGEST_TOKEN=token, AGENTSNARE_CLIENT_IP_HEADER="x-forwarded-for",
         AGENTSNARE_TRUSTED_JA3="1", AGENTSNARE_TARPIT_S="0", AGENTSNARE_JITTER_S="0",
     )
-    from app import main, riddle, store
+    from app import incidents, main, riddle, store
 
     ip = "198.18.8.1"
     ja3 = "a" * 32
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     proof = hmac.new(token.encode(), b"orbital-session-v1", hashlib.sha256).hexdigest()
     identity = {"X-Forwarded-For": ip, "X-JA3": ja3, "X-JA3-Grease": "1"}
     ingest_headers = {**identity, "X-Ingest-Token": token}
-    routed_headers = {**identity, "X-Orbital-Session": proof, "Accept-Language": "en-US"}
+    routed_headers = {**identity, "X-Orbital-Session": proof, "Accept-Language": "en-US", "User-Agent": "First UA"}
     payload = {
         "kind": "flagged",
         "history": [{"at": int((time.time() - 5) * 1000), "method": "GET", "path": "/status?sample=discard"}],
@@ -53,6 +53,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert {event["ua"] for event in events if event["path"] == "/ops/ingest"} == {"First UA", "Rotated UA"}
     session = store.get_session(connection, sid)
     assert session["tls_ja3"] == ja3 and session["max_tier"] < 3
+    summary = incidents.summary(connection, session["incident_id"])
+    assert next(item for item in summary["sessions"] if item["sid"] == sid)["n_uas"] == 2
     connection.close()
 
 print("Orbital ingest session and pre-flag timeline checks passed")
