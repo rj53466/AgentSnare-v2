@@ -8,6 +8,13 @@ from app import flags
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS protected_sites (
+  id TEXT PRIMARY KEY,
+  url TEXT UNIQUE NOT NULL,
+  key_hash TEXT UNIQUE NOT NULL,
+  verified_at REAL,
+  alerts_enabled INTEGER NOT NULL DEFAULT 1
+);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY,
   ts REAL NOT NULL,
@@ -114,8 +121,9 @@ def effective_policy(conn, now=None, auto_ttl=AUTO_CONTAIN_TTL):
     def detections(where):
         # ponytail: scans the last hour of events per poll; fine at honeypot volume
         out = []
-        for r in conn.execute(f"SELECT ip, MAX(ts) AS last, GROUP_CONCAT(note) AS notes FROM events WHERE {where} AND ts > ? AND ip IS NOT NULL "
-                              "GROUP BY ip", (now - auto_ttl,)):
+        for r in conn.execute(f"SELECT events.ip, MAX(ts) AS last, GROUP_CONCAT(note) AS notes FROM events "
+                              f"LEFT JOIN sessions USING(sid) WHERE sessions.site_id IS NULL AND {where} AND ts > ? AND events.ip IS NOT NULL "
+                              "GROUP BY events.ip", (now - auto_ttl,)):
             rel = by_action["release"].get(r["ip"])
             if rel and r["last"] <= rel["created"]:
                 continue  # released after this detection; only NEW evidence re-contains
@@ -144,7 +152,7 @@ def effective_policy(conn, now=None, auto_ttl=AUTO_CONTAIN_TTL):
     # replayed secret), even if that IP itself only ran T1 tools -- contain them all.
     seen = {d["ip"] for d in t3}
     for r in conn.execute("SELECT DISTINCT s.ip, i.first_ts, i.last_ts FROM incidents i JOIN sessions s ON s.incident_id = i.id "
-                          "WHERE i.max_tier >= 3 AND i.merged_into IS NULL AND i.last_ts > ? AND s.ip IS NOT NULL",
+                          "WHERE s.site_id IS NULL AND i.max_tier >= 3 AND i.merged_into IS NULL AND i.last_ts > ? AND s.ip IS NOT NULL",
                           (now - auto_ttl,)):
         rel = by_action["release"].get(r["ip"])
         # a release issued during/after this incident covers the whole incident (operator's call)
@@ -184,13 +192,14 @@ def connect(path, readonly=False):
             conn.execute("ALTER TABLE sessions ADD COLUMN js_ran INTEGER DEFAULT 0")
         except sqlite3.OperationalError:
             pass
-        for col in ("tls_ja3 TEXT", "tls_grease INTEGER", "incident_id TEXT"):
+        for col in ("tls_ja3 TEXT", "tls_grease INTEGER", "incident_id TEXT", "site_id TEXT"):
             try:
                 conn.execute(f"ALTER TABLE sessions ADD COLUMN {col}")
             except sqlite3.OperationalError:
                 pass
         conn.execute("CREATE INDEX IF NOT EXISTS sessions_ip ON sessions(ip, last_ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS sessions_incident ON sessions(incident_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS sessions_site ON sessions(site_id, ip, last_ts)")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -203,15 +212,15 @@ def insert_event(conn, sid, ip, ua, method, path, tier=0, note=None, ts=None):
     )
 
 
-def upsert_session(conn, sid, ip, ua, tier=0, ts=None):
+def upsert_session(conn, sid, ip, ua, tier=0, ts=None, site_id=None):
     """Create the session or bump last_ts; max_tier only ever goes up."""
     ts = ts or time.time()
     conn.execute(
-        "INSERT INTO sessions (sid, first_ts, last_ts, max_tier, ua, ip) VALUES (?, ?, ?, ?, ?, ?) "
+        "INSERT INTO sessions (sid, first_ts, last_ts, max_tier, ua, ip, site_id) VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(sid) DO UPDATE SET last_ts = excluded.last_ts, "
         "max_tier = MAX(sessions.max_tier, excluded.max_tier), "
         "ua = CASE WHEN sessions.ua = '' THEN excluded.ua ELSE sessions.ua END",
-        (sid, ts, ts, tier, ua, ip),
+        (sid, ts, ts, tier, ua, ip, site_id),
     )
 
 

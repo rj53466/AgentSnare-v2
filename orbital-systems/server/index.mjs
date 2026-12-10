@@ -414,6 +414,7 @@ function toHoneypot(req, res, ip, urlObj) {
   delete headers.cookie;
   delete headers.authorization;
   delete headers['x-ingest-token'];
+  delete headers['x-protected-site-key'];
   delete headers['x-orbital-session'];
   delete headers['x-ssl-ja3'];
   if (!tlsFingerprint(req)) {

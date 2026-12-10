@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ProtectedSites from './ProtectedSites';
 import {
   Shield,
   ShieldAlert,
@@ -411,7 +412,7 @@ export default function App() {
 
   // UI Interactive State
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeTab, setActiveTab] = useState<'Dashboard' | 'Target Sessions' | 'Cognitive Traps' | 'IP Quarantine' | 'Detection Ladder' | 'SIEM Telemetry'>('Dashboard');
+  const [activeTab, setActiveTab] = useState<'Dashboard' | 'Protected Sites' | 'Target Sessions' | 'Cognitive Traps' | 'IP Quarantine' | 'Detection Ladder' | 'SIEM Telemetry'>('Dashboard');
   const [searchTerm, setSearchTerm] = useState('');
   const [tierFilter, setTierFilter] = useState<'all' | '3' | '2' | '1' | '0'>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -1240,6 +1241,7 @@ export default function App() {
           <nav className="py-4 px-3 space-y-1">
             {[
               { id: 'Dashboard', label: 'Dashboard', icon: Home },
+              { id: 'Protected Sites', label: 'Protected Sites', icon: Server },
               { id: 'Target Sessions', label: 'Target Sessions', icon: Eye },
               { id: 'Cognitive Traps', label: 'Cognitive Traps', icon: Sliders },
               { id: 'IP Quarantine', label: 'IP Quarantine', icon: Shield },
@@ -2090,6 +2092,8 @@ export default function App() {
           {/* =========================================================
               TAB: SIEM TELEMETRY (LIVE TERMINAL FEED)
           ========================================================= */}
+          {activeTab === 'Protected Sites' && <ProtectedSites api={api} />}
+
           {activeTab === 'SIEM Telemetry' && (
             <div className="bg-white dark:bg-[#151b2c] rounded-xl p-6 shadow-sm border border-[#ebedf2] dark:border-[#1f273b] space-y-6">
               {/* Header with Hook Status */}

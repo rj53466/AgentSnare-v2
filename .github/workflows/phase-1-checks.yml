@@ -24,6 +24,7 @@ jobs:
           python test_auth_cookie.py
           python test_siem_settings.py
           python test_maze_variety.py
+          python test_protected_sites.py
 
   orbital:
     runs-on: ubuntu-latest

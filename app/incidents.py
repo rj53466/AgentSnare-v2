@@ -25,7 +25,7 @@ def _open(row, now):
             and now - row["last_ts"] <= IDLE_S and now - row["first_ts"] <= MAX_S)
 
 
-def resolve(conn, sid, ip, now, current=None):
+def resolve(conn, sid, ip, now, current=None, site_id=None):
     """Incident this request belongs to. Keeps the session's incident while it is open; otherwise
     joins the open incident on this IP, or starts a new one. Writes sessions.incident_id.
     ponytail: a returning session after its incident closed moves to the new one, so a closed
@@ -34,8 +34,8 @@ def resolve(conn, sid, ip, now, current=None):
         return current
     row = conn.execute(
         "SELECT i.id FROM incidents i JOIN sessions s ON s.incident_id = i.id "
-        "WHERE s.ip = ? AND i.closed_ts IS NULL AND i.merged_into IS NULL AND i.last_ts >= ? AND i.first_ts >= ? "
-        "ORDER BY i.last_ts DESC LIMIT 1", (ip, now - IDLE_S, now - MAX_S)).fetchone()
+        "WHERE s.ip = ? AND s.site_id IS ? AND i.closed_ts IS NULL AND i.merged_into IS NULL AND i.last_ts >= ? AND i.first_ts >= ? "
+        "ORDER BY i.last_ts DESC LIMIT 1", (ip, site_id, now - IDLE_S, now - MAX_S)).fetchone()
     inc = row["id"] if row else None
     if not inc:
         inc = secrets.token_hex(8)
