@@ -66,6 +66,7 @@ def gateway_setup(url, key):
 
 location ^~ {prefix}/ {{
     proxy_pass {upstream};
+    proxy_cache off;
     proxy_set_header Host {authority};
     proxy_set_header {KEY_HEADER} {key};
     proxy_set_header X-Forwarded-For $remote_addr;

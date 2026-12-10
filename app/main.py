@@ -552,7 +552,10 @@ def create_honeypot_router(config=None):
         site = protected_sites.gateway_client(db, request.headers.get(protected_sites.KEY_HEADER, ""))
         if site is None:
             return reject(404, "Not Found")
-        db.execute("UPDATE protected_sites SET verified_at = ? WHERE id = ?", (time.time(), site["id"]))
+        updated = db.execute("UPDATE protected_sites SET verified_at = ? WHERE id = ? AND key_hash = ?",
+                             (time.time(), site["id"], site["key_hash"]))
+        if not updated.rowcount:
+            return reject(404, "Not Found")
         return PlainTextResponse("Gateway connected. Return to Protected Sites and refresh status.",
                                  headers={"Cache-Control": "no-store"})
 
