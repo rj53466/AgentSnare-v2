@@ -143,6 +143,14 @@ Orbital's fictional employee demo login is disabled by default. To enable one em
 
 When Orbital contains a visitor, it attaches up to 24 recent requests from the previous five minutes to the session timeline. The in-memory window holds timestamps, methods and paths. It excludes query strings, request bodies and credentials from headers. Trusted JA3 separates fingerprints behind the same IP and keeps rotating user agents on the same cookieless session.
 
+### Connect an existing site
+
+1. Open **Protected Sites** in Dashboard Pro and add the site’s public origin. A bare hostname defaults to HTTPS. Include the scheme for a site that uses HTTP, and include the port when it is nonstandard.
+2. Paste the generated locations into the site’s existing NGINX `server` block, using the dedicated `AGENTSNARE_PREFIX` path. Validate with `nginx -t`, then reload NGINX. The generated configuration uses the AgentSnare endpoint on loopback by default. For a gateway on a different host, set `AGENTSNARE_GATEWAY_UPSTREAM` to its private AgentSnare HTTPS origin and replace the CA file placeholder with the CA trusted for that origin. Keep the configuration and its site key private.
+3. Open **Verify gateway** and return to the dashboard. Once it reports **Verified**, the site’s decoy traffic appears in its activity summary. The **Confirmed T3 incident** rule is enabled by default. Matching alerts include the protected origin in the usual local and configured SIEM outputs.
+
+The supplied NGINX locations cover the dedicated decoy path. Keep your normal application routes in the existing server block. Application and WAF monitoring outside the decoy path requires a separate signal integration.
+
 ## 6. Configuration
 
 No configuration is needed for the demo. `run.ps1` generates a new `AGENTSNARE_SECRET` and ingest token on every launch. **There are no default credentials.**

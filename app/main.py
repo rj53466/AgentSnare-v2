@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import random
@@ -18,7 +19,7 @@ from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 from jinja2 import Environment, FileSystemLoader
 
-from app import deception, detect, dnsleak, extract, flags, incidents, riddle, settings, siem, store, tarpit, threat_feed
+from app import deception, detect, dnsleak, extract, flags, incidents, protected_sites, riddle, settings, siem, store, tarpit, threat_feed
 
 INGEST_KINDS = {"trap-path", "login-ok", "login-fail", "contact", "security-report", "bait-login", "contained",
                 "flagged"}
@@ -123,6 +124,11 @@ def create_honeypot_router(config=None):
     def _emit(row, event_name, severity, desc):
         """File always, webhook when the siem_webhook flag is on. Webhook is fire-and-forget on a
         worker thread so a slow receiver never delays the response."""
+        if row.get("site_id"):
+            site = protected_sites.get_site(db, row["site_id"])
+            if site is None or not site["alerts_enabled"]:
+                return
+            row = dict(row, protected_site=site["url"])
         try:
             siem.export_session_to_file(row, log_path=siem_log_path(), event_name=event_name,
                                         event_desc=desc, severity=severity)
@@ -148,6 +154,10 @@ def create_honeypot_router(config=None):
         """Every SIEM export goes through here, deduped per INCIDENT (persistent, survives restart):
         the incident's first AI evidence = ONE AI_AGENT_DETECTED (sev 9); anything later in the same
         incident = INCIDENT_UPDATE (sev 5), at most once per reason. One attacker, one SIEM ticket."""
+        if sess_row.get("site_id"):
+            site = protected_sites.get_site(db, sess_row["site_id"])
+            if site is None or not site["alerts_enabled"]:
+                return
         inc = sess_row.get("incident_id")
         if not inc:  # legacy row from before incidents existed
             _emit(sess_row, "AI_AGENT_DETECTED", 9, UPDATE_DESC.get(reason))
@@ -179,12 +189,12 @@ def create_honeypot_router(config=None):
             elif inc["max_tier"] >= 1 and flags.enabled("siem_scanner_summary", overrides):
                 _emit(row, "AUTOMATED_SCAN", 3, "Automated scanning incident (no AI confirmed)")
 
-    def credit_replay(owner, kind, from_ip, replayer_sid, replayer_inc, now):
+    def credit_replay(owner, kind, from_ip, replayer_sid, replayer_inc, now, site_id=None):
         """A secret issued to session `owner` came back on a DIFFERENT session (another tool, or
         another IP): the evidence belongs to the session that READ it, and the replayer is the same
         attacker -> one incident. Returns the incident the replayer now belongs to."""
         osess = store.get_session(db, owner)
-        if not osess:
+        if not osess or osess.get("site_id") != site_id:
             return replayer_inc
         if kind == "canary":
             store.set_canary_hit(db, owner)
@@ -277,6 +287,16 @@ def create_honeypot_router(config=None):
             async def guarded(request: Request):
                 now = time.time()
                 ip = client_ip(request)
+                site_key = request.headers.get(protected_sites.KEY_HEADER)
+                site = protected_sites.gateway_client(db, site_key) if site_key is not None else None
+                if site_key is not None and site is None:
+                    return reject(404, "Not Found")
+                site_id = site["id"] if site else None
+                if site:
+                    try:
+                        ip = str(ipaddress.ip_address(request.headers.get("x-forwarded-for", "")))
+                    except ValueError:
+                        return reject(400, "Bad Request")
                 request.state.ip = ip
                 internal = _internal(request)
                 orbital_ingest = request.method == "POST" and request.url.path == cfg.prefix + "/ingest" and internal
@@ -285,12 +305,13 @@ def create_honeypot_router(config=None):
                     s = request.state
                     s.sid, s.session, s.body, s.tier, s.note = riddle.issue_sid(cfg.secret), None, b"", 0, None
                     return await handler(request)
-                win, n = hits.get(ip, (now, 0))
+                rate_key = (site_id, ip)
+                win, n = hits.get(rate_key, (now, 0))
                 if now - win >= 60:
                     win, n = now, 0
                 if len(hits) > 10_000:
                     hits.clear()  # ponytail: crude memory bound; Cloudflare rate-limits in front anyway
-                hits[ip] = (win, n + 1)
+                hits[rate_key] = (win, n + 1)
                 if n + 1 > cfg.rate_limit:
                     return reject(429, "Too Many Requests")
 
@@ -319,7 +340,9 @@ def create_honeypot_router(config=None):
                                  if ja3_trusted and not orbital_ingest and flags.enabled("l4_ja3", overrides) else None)
 
                 cookie = request.cookies.get("sid", "")
-                if SID_RE.fullmatch(cookie) and riddle.verify_sid(cookie, cfg.secret):
+                valid_cookie = SID_RE.fullmatch(cookie) and riddle.verify_sid(cookie, cfg.secret)
+                cookie_session = store.get_session(db, cookie) if valid_cookie else None
+                if valid_cookie and (cookie_session or {}).get("site_id") == site_id:
                     sid = cookie
                 else:
                     # Cookieless automation (curl/agents) fragments into one-shot sessions and never
@@ -338,6 +361,8 @@ def create_honeypot_router(config=None):
                     looks_auto = ((not request.headers.get("accept-language")) or bool(detect.BOT_UA.search(ua))
                                   or non_browser_tls or bool(tls_mismatch))
                     stitch_key = f"{ip}|{ja3_hdr[:64]}" if ja3_trusted else ip
+                    if site_id:
+                        stitch_key = f"{site_id}|{stitch_key}"
                     if looks_auto or orbital_ingest or _orbital_session(request):
                         sid = riddle.sid_for_ip(stitch_key, cfg.secret)
                     else:
@@ -383,10 +408,10 @@ def create_honeypot_router(config=None):
 
                 inc = None
                 if storage_ok:
-                    store.upsert_session(db, sid, ip, ua, base, now)
+                    store.upsert_session(db, sid, ip, ua, base, now, site_id=site_id)
                     if sess is None:
                         incidents.index_session(sid, cfg.secret)  # owner lookup for cross-session replays
-                    inc = incidents.resolve(db, sid, ip, now, (sess or {}).get("incident_id"))
+                    inc = incidents.resolve(db, sid, ip, now, (sess or {}).get("incident_id"), site_id=site_id)
 
                 s = request.state
                 s.sid, s.session, s.body, s.tier, s.note = sid, sess, body, base, ("asset" if is_asset else None)
@@ -402,7 +427,9 @@ def create_honeypot_router(config=None):
                 canary = riddle.canary_for(sid, cfg.secret)
                 # Orbital telemetry describes earlier traffic. Score replay only on the original decoy request.
                 hay = "" if orbital_ingest else (
-                    request.url.path + " " + request.url.query + " ".join(request.headers.values()) + body.decode("utf-8", "replace")
+                    request.url.path + " " + request.url.query + " " + " ".join(
+                        value for name, value in request.headers.items() if name != protected_sites.KEY_HEADER.lower()
+                    ) + body.decode("utf-8", "replace")
                 )
                 if canary in hay:
                     if storage_ok:
@@ -424,7 +451,7 @@ def create_honeypot_router(config=None):
                     for owner, kind in incidents.find_replays(hay, sid):
                         if not flags.enabled("l3_canary" if kind == "canary" else "l3_credwatch", overrides):
                             continue
-                        inc = credit_replay(owner, kind, ip, sid, inc, now)
+                        inc = credit_replay(owner, kind, ip, sid, inc, now, site_id=site_id)
                         s.note = (s.note + " " if s.note else "") + f"replayed-secret-of={owner[:8]}({kind})"
                 if ja3_hdr:
                     # Store the classification regardless of trust/flag state so the dashboard can show
@@ -462,7 +489,8 @@ def create_honeypot_router(config=None):
 
                 if cookie != sid:
                     response.set_cookie("sid", sid, httponly=True, samesite="lax",
-                                        secure=cfg.secure_cookie or tls_proxy or request.url.scheme == "https",
+                                        secure=cfg.secure_cookie or tls_proxy or request.url.scheme == "https"
+                                        or bool(site and site["url"].startswith("https://")),
                                         path=cfg.prefix or "/")
                 response.headers.update(headers)
                 if nonce := getattr(request.state, "script_nonce", None):
@@ -519,6 +547,19 @@ def create_honeypot_router(config=None):
 
     # plain APIRoute: platform health checks are not attacker sessions
     router.add_api_route("/healthz", healthz, route_class_override=APIRoute)
+
+    async def gateway_check(request: Request):
+        site = protected_sites.gateway_client(db, request.headers.get(protected_sites.KEY_HEADER, ""))
+        if site is None:
+            return reject(404, "Not Found")
+        updated = db.execute("UPDATE protected_sites SET verified_at = ? WHERE id = ? AND key_hash = ?",
+                             (time.time(), site["id"], site["key_hash"]))
+        if not updated.rowcount:
+            return reject(404, "Not Found")
+        return PlainTextResponse("Gateway connected. Return to Protected Sites and refresh status.",
+                                 headers={"Cache-Control": "no-store"})
+
+    router.add_api_route(protected_sites.CHECK_PATH, gateway_check, route_class_override=APIRoute)
 
     async def policy(request: Request):
         """Read-only IP policy for the Orbital edge. Same token as /ingest; 404 otherwise, so it

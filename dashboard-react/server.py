@@ -10,6 +10,7 @@ import os
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -27,7 +28,7 @@ DIST_DIR = Path(__file__).resolve().parents[1] / "dashboard-pro" / "dist"  # the
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from app import detect, flags, incidents, riddle, settings, siem, store  # noqa: E402
+from app import detect, flags, incidents, protected_sites, riddle, settings, siem, store  # noqa: E402
 from auth_mfa import mfa_router, ACTIVE_MFA_SESSIONS, SESSION_COOKIE, csrf_for
 
 
@@ -586,6 +587,71 @@ class SiemSettingsRequest(BaseModel):
     format: str = "json"
     enabled: bool = False
     auth_header: Optional[str] = None  # omitted = keep stored value, "" = clear
+
+
+class ProtectedSiteRequest(BaseModel):
+    url: str
+
+
+class ProtectedSiteRuleRequest(BaseModel):
+    alerts_enabled: bool
+
+
+@app.get("/api/protected-sites")
+def api_protected_sites(authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()))) as conn:
+        rows = conn.execute(
+            "SELECT p.id, p.url, p.verified_at, p.alerts_enabled, MAX(s.last_ts) AS last_activity, "
+            "COUNT(DISTINCT CASE WHEN i.alerted_ts IS NOT NULL THEN i.id END) AS alerts "
+            "FROM protected_sites p LEFT JOIN sessions s ON s.site_id = p.id "
+            "LEFT JOIN incidents i ON i.id = s.incident_id AND i.merged_into IS NULL "
+            "GROUP BY p.id ORDER BY p.url"
+        )
+        return [dict(row) for row in rows]
+
+
+@app.post("/api/protected-sites", status_code=201)
+def api_add_protected_site(req: ProtectedSiteRequest, authed: bool = Depends(verify_token)):
+    try:
+        url = protected_sites.origin(req.url)
+        key = protected_sites.new_key()
+        setup = protected_sites.gateway_setup(url, key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    site_id = protected_sites.new_key()[:16]
+    with closing(store.connect(str(get_db_path()))) as conn:
+        try:
+            conn.execute("INSERT INTO protected_sites(id, url, key_hash) VALUES (?, ?, ?)",
+                         (site_id, url, protected_sites.key_hash(key)))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "This site is already registered.") from exc
+    return JSONResponse({"id": site_id, "url": url, **setup}, status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/protected-sites/{site_id}/setup")
+def api_protected_site_setup(site_id: str, authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()))) as conn:
+        site = protected_sites.get_site(conn, site_id)
+        if site is None:
+            raise HTTPException(404, "Site not found.")
+        key = protected_sites.new_key()
+        try:
+            setup = protected_sites.gateway_setup(site["url"], key)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not conn.execute("UPDATE protected_sites SET key_hash = ? WHERE id = ? AND verified_at IS NULL",
+                            (protected_sites.key_hash(key), site_id)).rowcount:
+            raise HTTPException(409, "This site's gateway is already connected.")
+    return JSONResponse({"id": site_id, "url": site["url"], **setup}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/api/protected-sites/{site_id}/rule")
+def api_protected_site_rule(site_id: str, req: ProtectedSiteRuleRequest, authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()))) as conn:
+        if not conn.execute("UPDATE protected_sites SET alerts_enabled = ? WHERE id = ?",
+                            (req.alerts_enabled, site_id)).rowcount:
+            raise HTTPException(404, "Site not found.")
+    return {"alerts_enabled": req.alerts_enabled}
 
 
 def _siem_view(sc):

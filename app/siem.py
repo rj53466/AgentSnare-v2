@@ -49,6 +49,8 @@ def format_cef(session, event_name="AI_AGENT_DETECTED", severity=9, event_desc=N
         f"requestClientApplication={ua} "
         f"msg={mission_snippet}"
     )
+    if session.get("protected_site"):
+        extension += f" cs5={cef_value(session['protected_site'])} cs5Label=ProtectedSite"
     return f"CEF:0|AgentSnare|Honeypot|1.0|{event_name}|{cef_header(desc)}|{severity}|{extension}"
 
 
@@ -82,6 +84,7 @@ def format_json_syslog(session, event_name="ai_agent_detected", severity=9, even
         "severity": severity,
         "event_desc": event_desc,
         "incident_id": session.get("incident_id"),
+        **({"protected_site": session["protected_site"]} if session.get("protected_site") else {}),
         "incident_tools": session.get("incident_tools"),
         "incident_ips": session.get("incident_ips"),
         "incident_sessions": session.get("incident_sessions"),
