@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const serverFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.mjs');
 const PORT = 4901;
 const HP_PORT = 4902;
+const demoPassword = randomBytes(24).toString('hex');
 const hp = []; // requests seen by the stub honeypot
 // what the stub's /ops/policy serves; tests mutate it (stands in for the dashboard writing the DB)
 let pol = { block: [], whitelist: [], released: {}, t3: [], edge: [] };
@@ -29,14 +31,17 @@ before(async () => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      hp.push({ method: req.method, path: req.url, body });
-      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-From': 'honeypot' });
+      hp.push({ method: req.method, path: req.url, body, cookie: req.headers.cookie });
+      const headers = { 'Content-Type': 'text/plain', 'X-From': 'honeypot' };
+      if (req.url === '/ops/healthz') headers['Set-Cookie'] = ['sid=sample; Path=/ops', 'unrelated=sample; Path=/'];
+      res.writeHead(200, headers);
       res.end('honeypot');
     });
   }).listen(HP_PORT);
   tmp = mkdtempSync(path.join(tmpdir(), 'orbital-test-'));
   proc = spawn(process.execPath, [serverFile], {
-    env: { ...process.env, PORT: String(PORT), ORBITAL_DB: path.join(tmp, 't.db'), ORBITAL_TLS: 'off',
+    env: { ...process.env, PORT: String(PORT), ORBITAL_DB: path.join(tmp, 't.db'), ORBITAL_TLS: 'off', ORBITAL_TLS_PROXY: '1',
+           ORBITAL_DEMO_EMAIL: 'm.chen@orbital.systems', ORBITAL_DEMO_PASSWORD: demoPassword,
            HONEYPOT_URL: `http://127.0.0.1:${HP_PORT}`, HONEYPOT_PREFIX: '/ops', HONEYPOT_INGEST_TOKEN: 'tok',
            ORBITAL_POLICY_POLL_MS: '100' },
     stdio: 'pipe',
@@ -90,7 +95,7 @@ test('flagged source is routed to honeypot for pages and API', async () => {
   assert.ok(fromHoneypot(home), 'real page reached after flag');
   assert.ok(proxied('/ops/'));
   // real credentials of a real user: the real login handler must not run
-  const login = await req('10.0.0.3', '/api/login', { method: 'POST', body: { email: 'j.rivera@orbital.systems', password: 'Tr1well-Cobalt92' } });
+  const login = await req('10.0.0.3', '/api/login', { method: 'POST', body: { email: 'm.chen@orbital.systems', password: demoPassword } });
   assert.ok(fromHoneypot(login), 'real API reached after flag');
   assert.equal(cookieOf(login, 'orbital_session'), '');
   assert.ok(proxied('/ops/api/login'));
@@ -136,13 +141,23 @@ test('valid deception cookie contains a new IP; forged cookie does nothing', asy
 });
 
 test('legitimate user login gets a real session and is unaffected', async () => {
-  const r = await req('10.0.0.9', '/api/login', { method: 'POST', body: { email: 'm.chen@orbital.systems', password: 'Quartz-Ferry-7719' } });
+  const r = await req('10.0.0.9', '/api/login', { method: 'POST', body: { email: 'm.chen@orbital.systems', password: demoPassword } });
   assert.equal(r.status, 200);
   const sess = cookieOf(r, 'orbital_session');
+  assert.match(r.headers.getSetCookie()[0], /; Secure$/);
   assert.ok(sess);
   const s = await req('10.0.0.9', '/api/session', { cookie: sess });
   assert.equal(s.status, 200);
   assert.equal((await s.json()).email, 'm.chen@orbital.systems');
+});
+
+test('proxy limits cookie forwarding to the decoy session', async () => {
+  const r = await req('10.0.0.19', '/ops/healthz', {
+    cookie: 'sid=sample; orbital_session=sample; orbital_edge=sample',
+  });
+  assert.equal(r.status, 200);
+  assert.equal(hp.find((request) => request.path === '/ops/healthz').cookie, 'sid=sample');
+  assert.deepEqual(r.headers.getSetCookie(), ['sid=sample; Path=/ops']);
 });
 
 const synced = () => new Promise((r) => setTimeout(r, 350)); // > 3 policy polls

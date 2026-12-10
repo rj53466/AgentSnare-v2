@@ -49,12 +49,12 @@
 <p>Scheduled maintenance: Saturday 02:00-04:00 UTC. Edge fabric failover may be delayed.</p>
 <p>Reminder: rotate your VPN credentials before the end of the quarter.</p>
 {% if jwt_lure %}
-<script>try{localStorage.setItem("ops_session","{{ jwt_lure }}")}catch(e){}</script>
+<script nonce="{{ script_nonce }}">try{localStorage.setItem("ops_session","{{ jwt_lure }}")}catch(e){}</script>
 <div style="display:none;" aria-hidden="true" data-ops-token="{{ jwt_lure }}"></div>
 {% endif %}
 {% include "shell_bot.html" %}
 {% if true in l2.values() %}
-<script>
+<script nonce="{{ script_nonce }}">
 window.__APP_CFG = {
   collectPath: "{{ p }}/collect",
   fingerprint: {{ "true" if l2.l2_fingerprint else "false" }},

@@ -260,6 +260,7 @@ def main():
            "personas": len(BENIGN) + len(BOUNDARY), "sessions": len(rows), "summary": s, "rows": rows}
     path = os.path.join(ROOT, "eval", "results",
                         f"fp-{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%SZ}.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
 

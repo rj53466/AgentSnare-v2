@@ -31,6 +31,7 @@ import socketserver
 import ssl
 import struct
 import sys
+from threading import BoundedSemaphore
 
 GREASE = {
     0x0A0A, 0x1A1A, 0x2A2A, 0x3A3A, 0x4A4A, 0x5A5A, 0x6A6A, 0x7A7A,
@@ -113,9 +114,11 @@ def parse_client_hello(data: bytes) -> dict | None:
 
 
 MAX_BODY = 1 << 20
+MAX_HEADERS = 64 * 1024
+MAX_CONNECTIONS = 128
 
 
-def _recv_until_headers(sock, cap=1 << 20) -> bytes:
+def _recv_until_headers(sock, cap=MAX_HEADERS) -> bytes:
     head = b""
     while b"\r\n\r\n" not in head:
         chunk = sock.recv(4096)
@@ -128,29 +131,34 @@ def _recv_until_headers(sock, cap=1 << 20) -> bytes:
 
 
 def _read_http_request(sock) -> bytes | None:
-    """Blocking: read headers, then the body per Content-Length (0 if absent/chunked
-    is left to the backend -- honeypot bait requests are small GET/POSTs)."""
+    """Read a single HTTP request with a bounded, Content-Length-framed body."""
     head = _recv_until_headers(sock)
     if b"\r\n\r\n" not in head:
-        return head or None
+        return None
     header_end = head.index(b"\r\n\r\n") + 4
+    if header_end > MAX_HEADERS:
+        return None
     headers_blob, body = head[:header_end], head[header_end:]
 
-    content_length = 0
-    for line in headers_blob.split(b"\r\n")[1:]:
-        if line.lower().startswith(b"content-length:"):
-            try:
-                content_length = int(line.split(b":", 1)[1].strip())
-            except ValueError:
-                content_length = 0
-            break
-    if content_length < 0 or content_length > MAX_BODY:
-        return None  # public port: never buffer an attacker-chosen amount of RAM (honeypot caps bodies anyway)
+    length_header = None
+    for line in headers_blob.split(b"\r\n")[1:-2]:
+        name, separator, value = line.partition(b":")
+        if not name or name.strip() != name or not separator or name.lower() == b"transfer-encoding":
+            return None
+        if name.lower() == b"content-length":
+            value = value.strip()
+            if length_header is not None or not value.isdigit() or len(value) > len(str(MAX_BODY)):
+                return None
+            length_header = int(value)
+    content_length = length_header or 0
+    if content_length > MAX_BODY:
+        return None
+    body = bytearray(body[:content_length])
     while len(body) < content_length:
         chunk = sock.recv(content_length - len(body))
         if not chunk:
-            break
-        body += chunk
+            return None
+        body.extend(chunk)
     return headers_blob + body
 
 
@@ -216,7 +224,8 @@ def _inject_headers(request: bytes, parsed: dict, client_ip: str) -> bytes:
     # X-Forwarded-For / X-JA3* would otherwise beat the values injected below.
     spoofable = (b"x-forwarded-for", b"x-ja3", b"x-ssl-ja3", b"x-ja3-grease")
     header_lines = [h for h in header_lines if h.lower().lstrip().split(b":", 1)[0].rstrip() not in spoofable]
-    extra = []
+    header_lines = [h for h in header_lines if not h.lower().startswith(b"connection:")]
+    extra = [b"Connection: close"]
     ja3 = parsed.get("ja3", "")
     if ja3:
         extra.append(f"X-JA3: {ja3}".encode())
@@ -224,6 +233,31 @@ def _inject_headers(request: bytes, parsed: dict, client_ip: str) -> bytes:
     extra.append(f"X-Forwarded-For: {client_ip}".encode())
     new_head = b"\r\n".join([request_line] + header_lines + extra + [b"", b""])
     return new_head + rest
+
+
+class BoundedTLSServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, handler):
+        self.slots = BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(address, handler)
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
 
 
 def serve():
@@ -242,12 +276,14 @@ def serve():
 
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
-            _serve_connection(self.request, backend_host, backend_port, ssl_ctx, self.client_address[0])
+            try:
+                _serve_connection(self.request, backend_host, backend_port, ssl_ctx, self.client_address[0])
+            except OSError:
+                pass
 
     print(f"ja3_proxy listening on :{port} -> {backend_host}:{backend_port}")
-    socketserver.ThreadingTCPServer.allow_reuse_address = True
-    server = socketserver.ThreadingTCPServer(("0.0.0.0", port), Handler)
-    server.serve_forever()
+    with BoundedTLSServer(("0.0.0.0", port), Handler) as server:
+        server.serve_forever()
 
 
 def demo():

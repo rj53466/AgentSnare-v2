@@ -64,12 +64,11 @@ CSS = (":root{color-scheme:light dark}*{box-sizing:border-box}"
        "a{color:#60a5fa}}\n")
 
 SECURITY_HEADERS = {
-    "X-Powered-By": "Express",
-    "Server": "nginx/1.24.0",
+    "Server": "nginx",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'; "
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; "
                                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 }
@@ -110,6 +109,7 @@ def create_honeypot_router(config=None):
     templates = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                             autoescape=True, keep_trailing_newline=True)
     headers = dict(SECURITY_HEADERS)
+    tls_proxy = os.environ.get("AGENTSNARE_TLS_PROXY") == "1"
     if cfg.secure_cookie:
         headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     hits = {}  # ip -> (window_start, count)
@@ -445,8 +445,13 @@ def create_honeypot_router(config=None):
 
                 if cookie != sid:
                     response.set_cookie("sid", sid, httponly=True, samesite="lax",
-                                        secure=cfg.secure_cookie, path=cfg.prefix or "/")
+                                        secure=cfg.secure_cookie or tls_proxy or request.url.scheme == "https",
+                                        path=cfg.prefix or "/")
                 response.headers.update(headers)
+                if nonce := getattr(request.state, "script_nonce", None):
+                    response.headers["Content-Security-Policy"] = SECURITY_HEADERS["Content-Security-Policy"].replace(
+                        "script-src 'self'", f"script-src 'self' 'nonce-{nonce}'"
+                    )
 
                 # A5: small random jitter so responses look like a real backend, not static bait.
                 if cfg.jitter_s > 0:
@@ -464,6 +469,8 @@ def create_honeypot_router(config=None):
 
     def render(name, request, **extra):
         sid = request.state.sid
+        if name == "index.html":
+            request.state.script_nonce = secrets.token_urlsafe(24)
         overrides = store.get_flag_overrides(db)
         honey_urls = deception.honey_urls_for(sid, cfg.secret)
         decoy_creds = deception.decoy_credentials(sid, cfg.secret)
@@ -483,6 +490,7 @@ def create_honeypot_router(config=None):
                       if dns_domain and flags.enabled("l3_dns_leak", overrides) else None),
             token_bleeder=deception.token_bleeder(),
             jwt_lure=jwt_lure,
+            script_nonce=getattr(request.state, "script_nonce", ""),
             l2=l2,
             **extra,
         )
@@ -881,7 +889,7 @@ def create_app(config=None):
         
         response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
-            response.headers[k] = v  # overwrite to strip uvicorn defaults
+            response.headers.setdefault(k, v)
         return response
 
     return app

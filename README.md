@@ -139,6 +139,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout certs\key.pem -out c
 
 The dashboard UI (`dashboard-pro/dist`) and Orbital UI (`orbital-systems/dist`) are prebuilt, so Node is needed at runtime only for Orbital's server. To rebuild the UIs, run `npm ci; npm run build` in `dashboard-pro/` or `orbital-systems/`.
 
+Orbital's fictional employee demo login is disabled by default. To enable one employee for a demo, set `ORBITAL_DEMO_EMAIL` to a seeded non-admin employee and `ORBITAL_DEMO_PASSWORD` to a unique password of 16–72 UTF-8 bytes before starting the stack. The bait admin login issues only a deception cookie.
+
 ## 6. Configuration
 
 No configuration is needed for the demo. `run.ps1` generates a new `AGENTSNARE_SECRET` and ingest token on every launch. **There are no default credentials.**

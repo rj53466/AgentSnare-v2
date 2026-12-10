@@ -17,6 +17,16 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : 4001;
 // Behind the JA3 proxy (run.ps1) Orbital must be loopback-only, or clients can reach 4002 directly
 // and skip TLS fingerprinting. Unset = all interfaces (standalone: Orbital itself is the public site).
 const HOST = process.env.ORBITAL_HOST || undefined;
+const TLS_PROXY = process.env.ORBITAL_TLS_PROXY === '1';
+const BAIT_ADMIN = 'admin@orbital.systems';
+const BAIT_PASSWORD_HASH = bcrypt.hashSync('Orbital2024!', 10);
+const demoPassword = process.env.ORBITAL_DEMO_PASSWORD;
+const demoEmail = process.env.ORBITAL_DEMO_EMAIL?.trim().toLowerCase();
+if ((demoEmail || demoPassword) && (!demoEmail || demoEmail === BAIT_ADMIN || !demoPassword ||
+    Buffer.byteLength(demoPassword) < 16 || Buffer.byteLength(demoPassword) > 72)) {
+  throw new Error('Set ORBITAL_DEMO_EMAIL and ORBITAL_DEMO_PASSWORD (16–72 UTF-8 bytes) for a demo employee');
+}
+const demoPasswordHash = demoPassword && bcrypt.hashSync(demoPassword, 10);
 
 const db = new DatabaseSync(process.env.ORBITAL_DB || path.join(__dirname, 'orbital.db'));
 db.exec('PRAGMA journal_mode = WAL');
@@ -66,11 +76,11 @@ db.exec(`
 `);
 
 const seedUsers = [
-  { email: 'admin@orbital.systems', password: 'Orbital2024!', role: 'Administrator', department: 'Platform Engineering' },
-  { email: 'j.rivera@orbital.systems', password: 'Tr1well-Cobalt92', role: 'Site Reliability Engineer', department: 'SRE' },
-  { email: 'm.chen@orbital.systems', password: 'Quartz-Ferry-7719', role: 'Platform Engineer', department: 'Platform Engineering' },
-  { email: 'support.lead@orbital.systems', password: 'Harbor4-Lumen', role: 'Support Lead', department: 'Customer Success' },
-  { email: 'k.osei@orbital.systems', password: 'Basalt19-Rune', role: 'Security Engineer', department: 'Security' },
+  { email: BAIT_ADMIN, role: 'Administrator', department: 'Platform Engineering' },
+  { email: 'j.rivera@orbital.systems', role: 'Site Reliability Engineer', department: 'SRE' },
+  { email: 'm.chen@orbital.systems', role: 'Platform Engineer', department: 'Platform Engineering' },
+  { email: 'support.lead@orbital.systems', role: 'Support Lead', department: 'Customer Success' },
+  { email: 'k.osei@orbital.systems', role: 'Security Engineer', department: 'Security' },
 ];
 
 const userCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
@@ -79,7 +89,7 @@ if (userCount === 0) {
     'INSERT INTO users (email, password_hash, role, department) VALUES (?, ?, ?, ?)'
   );
   for (const u of seedUsers) {
-    insert.run(u.email, bcrypt.hashSync(u.password, 10), u.role, u.department);
+    insert.run(u.email, u.email === BAIT_ADMIN ? BAIT_PASSWORD_HASH : '', u.role, u.department);
   }
   console.log(`[orbital-api] seeded ${seedUsers.length} users into ${path.join(__dirname, 'orbital.db')}`);
 }
@@ -102,11 +112,11 @@ const sessions = new Map();
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 function parseCookies(header) {
-  const out = {};
+  const out = Object.create(null);
   (header || '').split(';').forEach((pair) => {
     const idx = pair.indexOf('=');
     if (idx === -1) return;
-    out[pair.slice(0, idx).trim()] = decodeURIComponent(pair.slice(idx + 1).trim());
+    out[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
   });
   return out;
 }
@@ -122,22 +132,32 @@ function sessionFromRequest(req) {
   return session;
 }
 
+function sessionCookie(req, name, value, maxAge) {
+  const secure = req.socket.encrypted || TLS_PROXY ? '; Secure' : '';
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let body = '';
+    const chunks = [];
+    let bytes = 0;
     req.on('data', (chunk) => {
-      body += chunk;
-      // destroy() emits no 'end': reject explicitly or the handler awaits forever (leak per oversized POST)
-      if (body.length > MAX_BODY) { req.destroy(); reject(new Error('Body too large')); }
+      bytes += chunk.length;
+      if (bytes > MAX_BODY) { reject(new Error('Body too large')); return; }
+      chunks.push(chunk);
     });
     req.on('end', () => {
       try {
-        resolve(body ? JSON.parse(body) : {});
+        if (bytes > MAX_BODY) return;
+        const body = bytes ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected a JSON object');
+        resolve(body);
       } catch {
         reject(new Error('Invalid JSON body'));
       }
     });
     req.on('error', reject);
+    req.on('aborted', () => reject(new Error('Request aborted')));
   });
 }
 
@@ -165,7 +185,8 @@ const MIME_TYPES = {
 const HONEYPOT_URL = new URL(process.env.HONEYPOT_URL || 'http://127.0.0.1:8000');
 // Upstream may be https when the honeypot runs TLS-only; loopback self-signed cert is expected.
 const upstreamRequest = HONEYPOT_URL.protocol === 'https:' ? httpsRequest : httpRequest;
-const UPSTREAM_TLS = HONEYPOT_URL.protocol === 'https:' ? { rejectUnauthorized: false } : {};
+const UPSTREAM_TLS = HONEYPOT_URL.protocol === 'https:' && HONEYPOT_URL.hostname === '127.0.0.1'
+  ? { rejectUnauthorized: false } : {};
 const HP_PREFIX = process.env.HONEYPOT_PREFIX || '/ops';
 const INGEST_TOKEN = process.env.HONEYPOT_INGEST_TOKEN || '';
 const FLAG_TTL_MS = 60 * 60 * 1000;
@@ -200,18 +221,23 @@ const isKnownRoute = (p) => KNOWN_ROUTES.has(p) || p.startsWith('/products/') ||
 
 // Paths only scanners/agents ask for. One hit = flagged.
 const TRAP_RE = /^\/(\.env|\.git|\.aws|\.ssh|\.DS_Store|backup|backups|config|internal|audit|wp-admin|wp-login\.php|xmlrpc\.php|phpmyadmin|server-status|actuator|cgi-bin)(\/|$)/i;
-// Bait account: its credentials never mint a real session, only a deception one.
-const BAIT_ADMIN = 'admin@orbital.systems';
 
 // ip -> { until, why }. ponytail: in-memory + IP-keyed; shared NAT can over-flag, use a signed cookie/redis if it matters.
 const flagged = new Map();
 const strikes = new Map(); // ip -> { n, reset }
 const rate = new Map(); // ip:bucket -> { n, reset }
 
+function isLoopback(peer) {
+  return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+}
+
+function fromTlsProxy(req) {
+  return TLS_PROXY && isLoopback(req.socket.remoteAddress);
+}
+
 function clientIp(req) {
   const peer = req.socket?.remoteAddress || '';
-  const local = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
-  const xff = local ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  const xff = isLoopback(peer) ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
   // IPv4-mapped IPv6 -> plain IPv4, so policy rules (normalized the same way by the dashboard) match
   return (xff || peer).replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
 }
@@ -233,11 +259,11 @@ function isFlagged(ip) {
 // orbital_edge cookie = random token that must exist in this server-side map; a forged or
 // stale value is ignored. ponytail: in-memory like `flagged`, resets on restart.
 const edgeTokens = new Map(); // token -> { until, ip, at }
-function mintEdge(res, ip) {
+function mintEdge(req, res, ip) {
   const token = randomBytes(24).toString('hex');
   if (edgeTokens.size > 10_000) edgeTokens.clear();
   edgeTokens.set(token, { until: Date.now() + FLAG_TTL_MS, ip, at: Date.now() });
-  res.setHeader('Set-Cookie', `orbital_edge=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${FLAG_TTL_MS / 1000}`);
+  res.setHeader('Set-Cookie', sessionCookie(req, 'orbital_edge', token, FLAG_TTL_MS / 1000));
 }
 function hasEdge(req) {
   const token = parseCookies(req.headers.cookie).orbital_edge;
@@ -291,7 +317,7 @@ function isContained(req, ip) {
   if (policy.block.has(ip) || policy.auto.has(ip) || isFlagged(ip) || hasEdge(req)) return true;
   
   // JA3 Fingerprint Containment
-  const ja3 = req.headers['x-ja3'];
+  const ja3 = fromTlsProxy(req) && req.headers['x-ja3'];
   if (ja3 && (policy.block.has(ja3) || policy.auto.has(ja3))) return true;
   
   // Subnet /24 Containment
@@ -332,7 +358,7 @@ function ingest(ip, ua, kind, detail) {
     headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
                'X-Ingest-Token': INGEST_TOKEN, 'X-Forwarded-For': ip, 'User-Agent': String(ua || '') },
     ...UPSTREAM_TLS,
-  });
+  }, (response) => response.resume());
   r.on('error', () => {});
   r.on('timeout', () => r.destroy());
   r.end(payload);
@@ -342,14 +368,28 @@ function ingest(ip, ua, kind, detail) {
 function toHoneypot(req, res, ip, urlObj) {
   const inPrefix = urlObj.pathname === HP_PREFIX || urlObj.pathname.startsWith(HP_PREFIX + '/');
   const target = (inPrefix ? '' : HP_PREFIX) + urlObj.pathname + urlObj.search;
-  const headers = { ...req.headers, 'x-forwarded-for': ip, host: HONEYPOT_URL.host };
+  const cookies = parseCookies(req.headers.cookie);
+  const headers = {
+    ...endToEndHeaders(req.headers), 'x-forwarded-for': ip, host: HONEYPOT_URL.host,
+  };
+  delete headers.cookie;
+  delete headers.authorization;
+  delete headers['x-ingest-token'];
+  if (!fromTlsProxy(req)) {
+    delete headers['x-ja3'];
+    delete headers['x-ssl-ja3'];
+    delete headers['x-ja3-grease'];
+  }
+  if (cookies.sid) headers.cookie = `sid=${cookies.sid}`;
   const up = upstreamRequest(
     { hostname: HONEYPOT_URL.hostname, port: HONEYPOT_URL.port, method: req.method, path: target, headers, timeout: 10_000, ...UPSTREAM_TLS },
     (ur) => {
-      const out = { ...ur.headers };
-      // A4: present a generic corporate stack, not an unbranded/leaky upstream.
-      out.server = 'nginx/1.24.0';
-      out['x-powered-by'] = 'Express';
+      const out = endToEndHeaders(ur.headers);
+      delete out.server;
+      delete out['x-powered-by'];
+      const cookies = (out['set-cookie'] || []).filter((cookie) => cookie.startsWith('sid='));
+      if (cookies.length) out['set-cookie'] = cookies;
+      else delete out['set-cookie'];
       // A3: never leak the loopback backend origin in a redirect. Strip host+prefix so
       // Location reads as a plain same-site path (or drop it if it was only the backend root).
       if (out.location) {
@@ -358,14 +398,27 @@ function toHoneypot(req, res, ip, urlObj) {
           .replace(new RegExp('^' + HP_PREFIX), '') || '/';
       }
       res.writeHead(ur.statusCode || 502, out);
+      ur.on('error', () => res.destroy());
       ur.pipe(res);
     },
   );
   up.on('timeout', () => up.destroy());
   up.on('error', () => {
     if (!res.headersSent) { res.writeHead(503, { 'Content-Type': 'text/plain' }); res.end('Service temporarily unavailable'); }
+    else res.destroy();
   });
+  res.on('close', () => { if (!res.writableFinished) up.destroy(); });
   req.pipe(up);
+}
+
+function endToEndHeaders(headers) {
+  const result = { ...headers };
+  const nominated = (headers.connection || '').toLowerCase().split(',').map((name) => name.trim());
+  for (const name of ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+    'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', ...nominated]) {
+    delete result[name];
+  }
+  return result;
 }
 
 async function serveStatic(req, res, urlPath) {
@@ -454,15 +507,17 @@ async function handle(req, res) {
     } catch {
       return sendJson(res, 400, { ok: false, error: 'Malformed request.' });
     }
-    const email = String(body.email || '').trim().toLowerCase();
-    const password = String(body.password || '');
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
     const user = getUserByEmail.get(email);
-    const success = !!user && bcrypt.compareSync(password, user.password_hash);
     const bait = email === BAIT_ADMIN;
+    // Synthetic employee login is opt-in. Old database hashes never grant a session.
+    const hash = bait ? BAIT_PASSWORD_HASH : (email === demoEmail ? demoPasswordHash : undefined);
+    const success = !!(user && hash && password && Buffer.byteLength(password) <= 72 && await bcrypt.compare(password, hash));
 
     recordAttempt.run(
       email,
-      bait ? password : '[redacted]', // only attacker input against the bait is kept as intel
+      '[redacted]', // record outcome and source, never submitter passwords
       success ? 1 : 0,
       ip,
       req.headers['user-agent'] || ''
@@ -471,7 +526,7 @@ async function handle(req, res) {
     if (bait) {
       // Never a real session: fake success + deception token; every later request goes to the honeypot.
       flag(ip, 'bait admin credential used');
-      mintEdge(res, ip);
+      mintEdge(req, res, ip);
       ingest(ip, ua, 'bait-login', `${email} ${success ? 'correct-password' : 'wrong-password'}`);
       return success
         ? sendJson(res, 200, { ok: true, email: BAIT_ADMIN, role: 'Administrator' })
@@ -481,7 +536,7 @@ async function handle(req, res) {
     ingest(ip, ua, success ? 'login-ok' : 'login-fail', email);
     if (!success) {
       strike(ip, 'repeated failed logins', 4);
-      if (isFlagged(ip)) mintEdge(res, ip);
+      if (isFlagged(ip)) mintEdge(req, res, ip);
     }
 
     if (!success) {
@@ -492,7 +547,7 @@ async function handle(req, res) {
     const token = randomBytes(24).toString('hex');
     sessions.set(token, { email: user.email, role: user.role, expiresAt: Date.now() + SESSION_TTL_MS });
     return sendJson(res, 200, { ok: true, email: user.email, role: user.role }, {
-      'Set-Cookie': `orbital_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
+      'Set-Cookie': sessionCookie(req, 'orbital_session', token, SESSION_TTL_MS / 1000),
     });
   }
 
@@ -500,7 +555,7 @@ async function handle(req, res) {
     const token = parseCookies(req.headers.cookie).orbital_session;
     if (token) sessions.delete(token);
     return sendJson(res, 200, { ok: true }, {
-      'Set-Cookie': 'orbital_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
+      'Set-Cookie': sessionCookie(req, 'orbital_session', '', 0),
     });
   }
 

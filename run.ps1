@@ -39,6 +39,8 @@ if ($ja3ProxyOn) {
     # Honeypot trusts X-JA3/X-Forwarded-For only from this header name + the explicit kill-switch below.
     $env:AGENTSNARE_CLIENT_IP_HEADER = "X-Forwarded-For"
     $env:AGENTSNARE_TRUSTED_JA3 = "1"
+    $env:AGENTSNARE_TLS_PROXY = "1"
+    $env:ORBITAL_TLS_PROXY = "1"
 }
 
 # --- TLS mode ---
@@ -112,6 +114,7 @@ if ($ja3ProxyOn) {
     $env:JA3_PROXY_BACKEND = "http://127.0.0.1:4002"
     $allProcesses += Start-Process $py -ArgumentList @($pyArgs + "ja3_proxy.py") -NoNewWindow -PassThru
 }
+
 
 # Launch Orbital Systems if present (set ORBITAL_DIR to your checkout; skipped when missing)
 $orbitalDir = if ($env:ORBITAL_DIR) { $env:ORBITAL_DIR } else { Join-Path $PSScriptRoot "orbital-systems" }
