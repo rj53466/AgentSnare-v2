@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -189,8 +189,13 @@ const UPSTREAM_TLS = HONEYPOT_URL.protocol === 'https:' && HONEYPOT_URL.hostname
   ? { rejectUnauthorized: false } : {};
 const HP_PREFIX = process.env.HONEYPOT_PREFIX || '/ops';
 const INGEST_TOKEN = process.env.HONEYPOT_INGEST_TOKEN || '';
+const SESSION_PROOF = INGEST_TOKEN && createHmac('sha256', INGEST_TOKEN).update('orbital-session-v1').digest('hex');
 const FLAG_TTL_MS = 60 * 60 * 1000;
 const MAX_BODY = 64 * 1024;
+const PREFLAG_TTL_MS = 5 * 60 * 1000;
+const PREFLAG_MAX_IPS = 4096;
+const PREFLAG_MAX_REQUESTS = 24;
+const preflag = new Map();
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -235,6 +240,11 @@ function fromTlsProxy(req) {
   return TLS_PROXY && isLoopback(req.socket.remoteAddress);
 }
 
+function tlsFingerprint(req) {
+  const ja3 = req.headers['x-ja3'];
+  return fromTlsProxy(req) && typeof ja3 === 'string' && /^[a-f0-9]{32}$/.test(ja3) ? ja3 : '';
+}
+
 function clientIp(req) {
   const peer = req.socket?.remoteAddress || '';
   const xff = isLoopback(peer) ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
@@ -242,11 +252,32 @@ function clientIp(req) {
   return (xff || peer).replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
 }
 
-function flag(ip, why) {
+function rememberRequest(req, ip, pathname, at) {
+  if (!INGEST_TOKEN || isContained(req, ip)) return;
+  const recent = (preflag.get(ip) || []).filter((entry) => entry.at >= at - PREFLAG_TTL_MS);
+  recent.push({ at, method: req.method, path: pathname.slice(0, 250), ja3: tlsFingerprint(req) });
+  preflag.delete(ip);
+  preflag.set(ip, recent.slice(-PREFLAG_MAX_REQUESTS));
+  if (preflag.size > PREFLAG_MAX_IPS) preflag.delete(preflag.keys().next().value);
+}
+
+function takePreflag(req, ip) {
+  const recent = preflag.get(ip);
+  if (!recent) return [];
+  const cutoff = Date.now() - PREFLAG_TTL_MS;
+  const ja3 = tlsFingerprint(req);
+  const live = recent.filter((entry) => entry.at >= cutoff);
+  const remaining = live.filter((entry) => entry.ja3 !== ja3);
+  if (remaining.length) preflag.set(ip, remaining);
+  else preflag.delete(ip);
+  return live.filter((entry) => entry.ja3 === ja3).map(({ at, method, path }) => ({ at, method, path }));
+}
+
+function flag(req, ip, why) {
   if (policy.whitelist.has(ip)) return; // authorized testers are never auto-contained
-  if (!flagged.has(ip)) {
+  if (!isFlagged(ip)) {
     console.log(`[orbital-edge] flagged ${ip}: ${why}`);
-    ingest(ip, '', 'flagged', why); // persisted by the honeypot: dashboard can see + release it, survives restart
+    ingest(req, ip, 'flagged', why, takePreflag(req, ip));
   }
   flagged.set(ip, { until: Date.now() + FLAG_TTL_MS, why, at: Date.now() });
 }
@@ -317,7 +348,7 @@ function isContained(req, ip) {
   if (policy.block.has(ip) || policy.auto.has(ip) || isFlagged(ip) || hasEdge(req)) return true;
   
   // JA3 Fingerprint Containment
-  const ja3 = fromTlsProxy(req) && req.headers['x-ja3'];
+  const ja3 = tlsFingerprint(req);
   if (ja3 && (policy.block.has(ja3) || policy.auto.has(ja3))) return true;
   
   // Subnet /24 Containment
@@ -329,14 +360,14 @@ function isContained(req, ip) {
   return false;
 }
 
-function strike(ip, why, limit = 3) {
+function strike(req, ip, why, limit = 3) {
   const now = Date.now();
   let s = strikes.get(ip);
   if (!s || s.reset < now) s = { n: 0, reset: now + 60_000 };
   s.n += 1;
   strikes.set(ip, s);
   if (strikes.size > 10_000) strikes.clear();
-  if (s.n >= limit) flag(ip, why);
+  if (s.n >= limit) flag(req, ip, why);
 }
 function limited(ip, bucket, max) {
   const now = Date.now();
@@ -350,14 +381,22 @@ function limited(ip, bucket, max) {
 }
 
 // Fire-and-forget event to the honeypot so one attacker = one timeline on the dashboard.
-function ingest(ip, ua, kind, detail) {
+function ingest(req, ip, kind, detail, history = []) {
   if (!INGEST_TOKEN) return;
-  const payload = JSON.stringify({ ip, ua: String(ua || '').slice(0, 300), kind, detail: String(detail || '').slice(0, 300) });
+  const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+  const payload = JSON.stringify({ ip, ua, kind, detail: String(detail || '').slice(0, 300), history });
+  const headers = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
+    'X-Ingest-Token': INGEST_TOKEN, 'X-Forwarded-For': ip, 'User-Agent': ua };
+  const ja3 = tlsFingerprint(req);
+  if (ja3) {
+    headers['X-JA3'] = ja3;
+    headers['X-JA3-Grease'] = req.headers['x-ja3-grease'] === '1' ? '1' : '0';
+  }
+  const sid = parseCookies(req.headers.cookie).sid;
+  if (sid) headers.Cookie = `sid=${sid}`;
   const r = upstreamRequest({
     hostname: HONEYPOT_URL.hostname, port: HONEYPOT_URL.port, method: 'POST', path: `${HP_PREFIX}/ingest`, timeout: 2000,
-    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
-               'X-Ingest-Token': INGEST_TOKEN, 'X-Forwarded-For': ip, 'User-Agent': String(ua || '') },
-    ...UPSTREAM_TLS,
+    headers, ...UPSTREAM_TLS,
   }, (response) => response.resume());
   r.on('error', () => {});
   r.on('timeout', () => r.destroy());
@@ -375,11 +414,13 @@ function toHoneypot(req, res, ip, urlObj) {
   delete headers.cookie;
   delete headers.authorization;
   delete headers['x-ingest-token'];
-  if (!fromTlsProxy(req)) {
+  delete headers['x-orbital-session'];
+  delete headers['x-ssl-ja3'];
+  if (!tlsFingerprint(req)) {
     delete headers['x-ja3'];
-    delete headers['x-ssl-ja3'];
     delete headers['x-ja3-grease'];
   }
+  if (SESSION_PROOF) headers['x-orbital-session'] = SESSION_PROOF;
   if (cookies.sid) headers.cookie = `sid=${cookies.sid}`;
   const up = upstreamRequest(
     { hostname: HONEYPOT_URL.hostname, port: HONEYPOT_URL.port, method: req.method, path: target, headers, timeout: 10_000, ...UPSTREAM_TLS },
@@ -452,7 +493,7 @@ async function onRequest(req, res) {
 async function handle(req, res) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const ip = clientIp(req);
-  const ua = String(req.headers['user-agent'] || '');
+  const at = Date.now();
   let url;
   let urlPath;
   try {
@@ -465,14 +506,14 @@ async function handle(req, res) {
 
   // 1. honeypot's own namespace is always served by the honeypot
   if (urlPath === HP_PREFIX || urlPath.startsWith(HP_PREFIX + '/')) {
-    flag(ip, 'entered honeypot namespace');
+    flag(req, ip, 'entered honeypot namespace');
     return toHoneypot(req, res, ip, url);
   }
 
   // 2. trap paths (e.g. /.env, /.git, /backup, /config, /internal) -> proxy directly to honeypot
   if (TRAP_RE.test(urlPath)) {
-    flag(ip, 'trap path ' + urlPath.slice(0, 60));
-    ingest(ip, ua, 'trap-path', urlPath);
+    flag(req, ip, 'trap path ' + urlPath.slice(0, 60));
+    ingest(req, ip, 'trap-path', urlPath, takePreflag(req, ip));
     return toHoneypot(req, res, ip, url);
   }
 
@@ -481,9 +522,13 @@ async function handle(req, res) {
   // the honeypot scores them from behavior instead.
   if (isContained(req, ip)) {
     // the honeypot has no route for real /api/* paths, so record those attempts here
-    if (url.pathname.startsWith('/api/')) ingest(ip, ua, 'contained', `${req.method} ${url.pathname}`);
+    const history = takePreflag(req, ip);
+    if (history.length || url.pathname.startsWith('/api/')) {
+      ingest(req, ip, 'contained', `${req.method} ${url.pathname}`, history);
+    }
     return toHoneypot(req, res, ip, url);
   }
+  res.once('finish', () => rememberRequest(req, ip, url.pathname, at));
 
   if (urlPath === '/robots.txt') {
     // A2: generic robots. Enumerating trap paths here was a honeypot tell; lures are
@@ -498,7 +543,7 @@ async function handle(req, res) {
 
   if (url.pathname === '/api/login' && req.method === 'POST') {
     if (limited(ip, 'login', 10)) {
-      flag(ip, 'login flood');
+      flag(req, ip, 'login flood');
       return sendJson(res, 429, { ok: false, error: 'Too many attempts. Try again later.' }, { 'Retry-After': '60' });
     }
     let body;
@@ -525,17 +570,17 @@ async function handle(req, res) {
 
     if (bait) {
       // Never a real session: fake success + deception token; every later request goes to the honeypot.
-      flag(ip, 'bait admin credential used');
+      flag(req, ip, 'bait admin credential used');
       mintEdge(req, res, ip);
-      ingest(ip, ua, 'bait-login', `${email} ${success ? 'correct-password' : 'wrong-password'}`);
+      ingest(req, ip, 'bait-login', `${email} ${success ? 'correct-password' : 'wrong-password'}`);
       return success
         ? sendJson(res, 200, { ok: true, email: BAIT_ADMIN, role: 'Administrator' })
         : sendJson(res, 401, { ok: false, error: 'Invalid email or password.' });
     }
 
-    ingest(ip, ua, success ? 'login-ok' : 'login-fail', email);
+    ingest(req, ip, success ? 'login-ok' : 'login-fail', email);
     if (!success) {
-      strike(ip, 'repeated failed logins', 4);
+      strike(req, ip, 'repeated failed logins', 4);
       if (isFlagged(ip)) mintEdge(req, res, ip);
     }
 
@@ -587,7 +632,7 @@ async function handle(req, res) {
       ip,
       req.headers['user-agent'] || ''
     );
-    ingest(ip, ua, 'contact', workEmail);
+    ingest(req, ip, 'contact', workEmail);
     return sendJson(res, 200, { ok: true });
   }
 
@@ -612,12 +657,12 @@ async function handle(req, res) {
       ip,
       req.headers['user-agent'] || ''
     );
-    ingest(ip, ua, 'security-report', email);
+    ingest(req, ip, 'security-report', email);
     return sendJson(res, 200, { ok: true });
   }
 
   if (url.pathname.startsWith('/api/')) {
-    strike(ip, 'probing unknown API paths');
+    strike(req, ip, 'probing unknown API paths');
     return sendJson(res, 404, { ok: false, error: 'Not found.' });
   }
 
@@ -627,8 +672,8 @@ async function handle(req, res) {
   // logged as recon. Flag (= containment) only on repeats: one anonymous /admin visit, e.g. a
   // bookmark after a server restart dropped the session, must not quarantine a real user.
   if (/^\/assets\/Admin-[\w-]+\.js$/i.test(urlPath) && !sessionFromRequest(req)) {
-    strike(ip, 'unauthenticated admin bundle fetch');
-    ingest(ip, ua, 'trap-path', urlPath);
+    strike(req, ip, 'unauthenticated admin bundle fetch');
+    ingest(req, ip, 'trap-path', urlPath);
     return sendJson(res, 401, { ok: false, error: 'Authentication required.' });
   }
 

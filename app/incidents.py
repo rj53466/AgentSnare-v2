@@ -139,7 +139,7 @@ def summary(conn, inc):
         "SELECT * FROM sessions WHERE incident_id = ? ORDER BY first_ts", (inc,))]
     sids = [s["sid"] for s in sess]
     per = {r[0]: (r[1], r[2]) for r in conn.execute(
-        f"SELECT sid, COUNT(*), COUNT(DISTINCT ua) FROM events WHERE sid IN ({','.join('?' * len(sids))}) "
+        f"SELECT sid, COUNT(*), COUNT(DISTINCT NULLIF(ua, '')) FROM events WHERE sid IN ({','.join('?' * len(sids))}) "
         "GROUP BY sid", sids)} if sids else {}
     for s in sess:
         s["events"], s["n_uas"] = per.get(s["sid"], (0, 1))

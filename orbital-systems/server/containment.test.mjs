@@ -31,7 +31,7 @@ before(async () => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      hp.push({ method: req.method, path: req.url, body, cookie: req.headers.cookie });
+      hp.push({ method: req.method, path: req.url, body, headers: req.headers, cookie: req.headers.cookie });
       const headers = { 'Content-Type': 'text/plain', 'X-From': 'honeypot' };
       if (req.url === '/ops/healthz') headers['Set-Cookie'] = ['sid=sample; Path=/ops', 'unrelated=sample; Path=/'];
       res.writeHead(200, headers);
@@ -59,10 +59,14 @@ after(() => {
 });
 
 // Each test uses its own spoofed client IP (XFF is trusted only from loopback peers).
-function req(ip, p, { method = 'GET', body, cookie, ua = 'Mozilla/5.0' } = {}) {
+function req(ip, p, { method = 'GET', body, cookie, ua = 'Mozilla/5.0', ja3 } = {}) {
   const headers = { 'X-Forwarded-For': ip, 'User-Agent': ua };
   if (body) headers['Content-Type'] = 'application/json';
   if (cookie) headers.Cookie = cookie;
+  if (ja3) {
+    headers['X-JA3'] = ja3;
+    headers['X-JA3-Grease'] = '1';
+  }
   return fetch(`http://127.0.0.1:${PORT}${p}`, { method, headers, body: body && JSON.stringify(body) });
 }
 const fromHoneypot = (r) => r.headers.get('x-from') === 'honeypot';
@@ -158,6 +162,30 @@ test('proxy limits cookie forwarding to the decoy session', async () => {
   assert.equal(r.status, 200);
   assert.equal(hp.find((request) => request.path === '/ops/healthz').cookie, 'sid=sample');
   assert.deepEqual(r.headers.getSetCookie(), ['sid=sample; Path=/ops']);
+});
+
+test('flagging drains only the matching TLS history, once, with bounded metadata', async () => {
+  const source = '10.0.0.20';
+  const ja3 = 'a'.repeat(32);
+  await req('10.0.0.21', '/status', { ja3 });
+  await req(source, '/status', { ja3: 'b'.repeat(32) });
+  await req(source, '/products/initial', { ja3 });
+  for (let i = 0; i < 24; i++) await req(source, `/products/${i}?sample=discard`, { ja3 });
+  await req(source, '/ops/healthz', { ja3, ua: 'Rotated UA' });
+  await req(source, '/api/session', { ja3, ua: 'Other UA' });
+  await settle();
+
+  const records = hp.filter((event) => event.path === '/ops/ingest' && event.headers['x-forwarded-for'] === source);
+  const flag = records.find((event) => JSON.parse(event.body).kind === 'flagged');
+  assert.equal(flag.headers['x-ja3'], ja3);
+  assert.equal(flag.headers['x-ja3-grease'], '1');
+  assert.equal(flag.headers['user-agent'], 'Rotated UA');
+  assert.deepEqual(JSON.parse(flag.body).history.map((entry) => entry.path),
+    Array.from({ length: 24 }, (_, i) => `/products/${i}`));
+  assert.equal(records.filter((event) => JSON.parse(event.body).history.length).length, 1);
+  const proxiedRequest = hp.find((event) => event.path === '/ops/healthz' && event.headers['x-forwarded-for'] === source);
+  assert.match(proxiedRequest.headers['x-orbital-session'], /^[a-f0-9]{64}$/);
+  assert.equal(proxiedRequest.headers['x-ingest-token'], undefined);
 });
 
 const synced = () => new Promise((r) => setTimeout(r, 350)); // > 3 policy polls

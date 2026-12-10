@@ -248,6 +248,14 @@ def create_honeypot_router(config=None):
         given = request.headers.get("x-ingest-token", "")
         return bool(token) and hmac.compare_digest(token.encode(), given.encode())
 
+    def _orbital_session(request):
+        proof = request.headers.get("x-orbital-session", "")
+        token = os.environ.get("AGENTSNARE_INGEST_TOKEN", "")
+        if not proof or not token:
+            return False
+        expected = hmac.new(token.encode(), b"orbital-session-v1", hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected.encode(), proof.encode())
+
     def client_ip(request):
         peer = request.client.host if request.client else "unknown"
         if cfg.ip_header:
@@ -270,7 +278,9 @@ def create_honeypot_router(config=None):
                 now = time.time()
                 ip = client_ip(request)
                 request.state.ip = ip
-                if request.method == "GET" and _internal(request):
+                internal = _internal(request)
+                orbital_ingest = request.method == "POST" and request.url.path == cfg.prefix + "/ingest" and internal
+                if request.method == "GET" and internal:
                     # dashboard health probe: serve the page, never log/score it as an attacker session
                     s = request.state
                     s.sid, s.session, s.body, s.tier, s.note = riddle.issue_sid(cfg.secret), None, b"", 0, None
@@ -306,7 +316,7 @@ def create_honeypot_router(config=None):
                                    and tls["browser_like"] is False)
                 # Track B: the UA itself claims to be a browser while the handshake has no GREASE.
                 tls_mismatch = (detect.tls_claim_mismatch(ua, tls)
-                                 if ja3_trusted and flags.enabled("l4_ja3", overrides) else None)
+                                 if ja3_trusted and not orbital_ingest and flags.enabled("l4_ja3", overrides) else None)
 
                 cookie = request.cookies.get("sid", "")
                 if SID_RE.fullmatch(cookie) and riddle.verify_sid(cookie, cfg.secret):
@@ -328,7 +338,10 @@ def create_honeypot_router(config=None):
                     looks_auto = ((not request.headers.get("accept-language")) or bool(detect.BOT_UA.search(ua))
                                   or non_browser_tls or bool(tls_mismatch))
                     stitch_key = f"{ip}|{ja3_hdr[:64]}" if ja3_trusted else ip
-                    sid = riddle.sid_for_ip(stitch_key, cfg.secret) if looks_auto else riddle.issue_sid(cfg.secret)
+                    if looks_auto or orbital_ingest or _orbital_session(request):
+                        sid = riddle.sid_for_ip(stitch_key, cfg.secret)
+                    else:
+                        sid = riddle.issue_sid(cfg.secret)
                 # Server-side HTTP fingerprint (header set/order + protocol): works against curl/agents
                 # where the JS probe never runs. Cheap forensic signal, logged per event.
                 hnames = ",".join(list(request.headers.keys())[:16])
@@ -347,7 +360,7 @@ def create_honeypot_router(config=None):
                 # fingerprinted as a non-browser stack, recover that prior observation so the mismatch
                 # isn't silently dropped mid-session. Same trust/flag gate as the live path; the fact is
                 # a real earlier capture, and it feeds the identical behavioral_tier (no threshold change).
-                if (tls_mismatch is None and not ja3_hdr and sess and sess.get("tls_ja3")
+                if (not orbital_ingest and tls_mismatch is None and not ja3_hdr and sess and sess.get("tls_ja3")
                         and bool(cfg.ip_header) and os.environ.get("AGENTSNARE_TRUSTED_JA3") == "1"
                         and flags.enabled("l4_ja3", overrides)):
                     prior_tls = detect.classify_tls(sess.get("tls_ja3") or "", bool(sess.get("tls_grease")))
@@ -358,7 +371,7 @@ def create_honeypot_router(config=None):
                 firefox_ua = "firefox/" in ua.lower() and "chrome/" not in ua.lower()
                 base = 1 if bad_ip or (non_browser_tls and not firefox_ua) or detect.automation_prior(
                     request.headers, asset_seen, has_deception) else 0
-                if request.url.path == cfg.prefix + "/ingest" and _internal(request):
+                if orbital_ingest:
                     base = 1 if bad_ip else 0  # headers are Orbital's, not the visitor's: no automation prior
                 # verified search crawler (forward-confirmed rDNS): logged, never above T1, never contained
                 # (DNS is blocking: off the event loop, and only for UAs that claim to be a search crawler)
@@ -378,6 +391,7 @@ def create_honeypot_router(config=None):
                 s = request.state
                 s.sid, s.session, s.body, s.tier, s.note = sid, sess, body, base, ("asset" if is_asset else None)
                 s.tls, s.ja3_trusted = tls, ja3_trusted
+                s.storage_ok = storage_ok
                 response = await handler(request)
                 if bad_ip:
                     s.note = (s.note + " " if s.note else "") + "threat-feed"
@@ -386,7 +400,10 @@ def create_honeypot_router(config=None):
                     s.note = (s.note + " " if s.note else "") + "verified-crawler"
 
                 canary = riddle.canary_for(sid, cfg.secret)
-                hay = request.url.path + " " + request.url.query + " ".join(request.headers.values()) + body.decode("utf-8", "replace")
+                # Orbital telemetry describes earlier traffic. Score replay only on the original decoy request.
+                hay = "" if orbital_ingest else (
+                    request.url.path + " " + request.url.query + " ".join(request.headers.values()) + body.decode("utf-8", "replace")
+                )
                 if canary in hay:
                     if storage_ok:
                         store.set_canary_hit(db, sid)  # always recorded; only the tier evidence is flag-gated
@@ -689,10 +706,27 @@ def create_honeypot_router(config=None):
             return PlainTextResponse("Malformed JSON", 400)
         if kind not in INGEST_KINDS:
             return PlainTextResponse("Bad kind", 400)
+        history = data.get("history")
+        if s.storage_ok and kind in {"flagged", "trap-path", "contained"} and isinstance(history, list):
+            now = time.time()
+            earliest = now
+            for event in history[-24:]:
+                if not isinstance(event, dict):
+                    continue
+                at, method, path = event.get("at"), event.get("method"), event.get("path")
+                if (type(at) not in (int, float) or not ((now - 305) * 1000 <= at <= (now + 5) * 1000)
+                        or not isinstance(method, str) or not re.fullmatch(r"[A-Z]{1,16}", method)
+                        or not isinstance(path, str) or not path.startswith("/")):
+                    continue
+                ts = min(now, at / 1000)
+                store.insert_event(db, s.sid, s.ip, "", method, path.split("?", 1)[0][:250], 0, "orbital:preflag", ts)
+                earliest = min(earliest, ts)
+            db.execute("UPDATE sessions SET first_ts = MIN(first_ts, ?) WHERE sid = ?", (earliest, s.sid))
         s.note = f"orbital:{kind} {detail[:100]}"
         if kind not in BENIGN_INGEST:
             s.tier = max(s.tier, 1)
-            store.add_honey_hit(db, s.sid, f"orbital:{kind}")
+            if s.storage_ok:
+                store.add_honey_hit(db, s.sid, f"orbital:{kind}")
         return {"ok": True}
 
     @router.post("/collect")
