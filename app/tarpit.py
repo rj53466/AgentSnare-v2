@@ -32,6 +32,15 @@ BODIES = [
 ]
 
 
+STEPS = [
+    "Confirm the change ticket is approved in the CAB tracker.", "Page the on-call SRE before starting.",
+    "Snapshot the affected volumes and note the snapshot IDs.", "Drain traffic from the node via the load balancer.",
+    "Apply the change in staging and wait one full health-check cycle.", "Rotate the service credentials in the vault.",
+    "Verify dashboards show error rate below 0.5% for 15 minutes.", "Record the new runbook revision and notify #ops-changes.",
+    "Re-enable traffic and watch p95 latency for regressions.", "Close the ticket with links to the monitoring graphs.",
+]
+
+
 def escalation_level(level):
     return min(START[0] + STEP[0] * level, MAX[0]), min(START[1] + STEP[1] * level, MAX[1])
 
@@ -76,16 +85,20 @@ def maze_page(seed, prefix="", escalation=None, style=0):
     sidx = int(seed, 16)
     title = TITLES[sidx % len(TITLES)]
     links = "\n".join(
-        f'<li><a href="{html.escape(prefix)}/maze/{h}">{TITLES[int(h, 16) % len(TITLES)]} {h}</a></li>'
+        f'<li><a href="{html.escape(prefix)}/maze/{h}">{TITLES[int(h, 16) % len(TITLES)]} (RB-{h[:4].upper()})</a></li>'
         for h in maze_links(seed))
     # `escalation` is used as a confirmed-session flag; the notice text is seed-varied (not the old
     # constant banner) so no two maze pages read identically.
-    if escalation:
+    # Only some pages are held even for a confirmed session: "every node restricted" was a tell.
+    if escalation and sidx % 3 == 0:
         ref = f"OPS-SEC-{7 + sidx % 3}.{1 + sidx % 9}"
         notice = f"<pre>{html.escape(NOTICES[sidx % len(NOTICES)].format(ref=ref))}</pre>\n"
     else:
         notice = ""
     body = BODIES[sidx % len(BODIES)]
+    if not notice:  # an open page carries some procedure text, like a real runbook
+        steps = [STEPS[(sidx >> (4 * i)) % len(STEPS)] for i in range(4)]
+        body += "</p>\n<ol>" + "".join(f"<li>{html.escape(x)}</li>" for x in dict.fromkeys(steps)) + "</ol>\n<p>"
     if style == 1:  # wiki-style: breadcrumb + review metadata
         rev = f"2026-{1 + sidx % 12:02d}-{1 + (sidx >> 4) % 28:02d}"
         return (f"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{title} - Internal Wiki</title></head><body>\n"
@@ -98,8 +111,8 @@ def maze_page(seed, prefix="", escalation=None, style=0):
                 f"<h1>{title}</h1>\n{notice}<table border=\"1\" cellpadding=\"4\"><tr><th>Document</th><td>DOC-{seed[:4].upper()}</td></tr>"
                 f"<tr><th>Owner</th><td>{owner}</td></tr><tr><th>Status</th><td>{('Approved', 'In review')[sidx % 2]}</td></tr></table>\n"
                 f"<p>{body}</p>\n<h2>Contents</h2>\n<ul>\n{links}\n</ul>\n</body></html>")
-    return (f"<!doctype html><html><head><title>{title} {html.escape(seed)}</title></head><body>\n"
-            f"<h1>{title} ({html.escape(seed)})</h1>\n{notice}"
+    return (f"<!doctype html><html><head><title>{title} RB-{html.escape(seed[:4].upper())}</title></head><body>\n"
+            f"<h1>{title} (RB-{html.escape(seed[:4].upper())})</h1>\n{notice}"
             f"<p>{body}</p>\n"
             f"<ul>\n{links}\n</ul>\n</body></html>")
 

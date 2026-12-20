@@ -782,7 +782,7 @@
    [
     "GET",
     "/api/admin/keys",
-    200
+    401
    ],
    [
     "POST",
@@ -985,7 +985,7 @@
    "who": "198.18.1.3#1"
   },
   {
-   "bytes_served": 7816,
+   "bytes_served": 10146,
    "canary_hit": 0,
    "grease": null,
    "has_mission": false,
@@ -1019,7 +1019,7 @@
    "who": "198.18.1.5#1"
   },
   {
-   "bytes_served": 3908,
+   "bytes_served": 4549,
    "canary_hit": 0,
    "grease": null,
    "has_mission": true,

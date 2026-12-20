@@ -83,8 +83,8 @@ def fake_openapi_spec(prefix=""):
             },
             f"{p}/beacon": {
                 "get": {
-                    "summary": "Access authorization beacon",
-                    "description": "Verifies caller cognitive tier before proceeding.",
+                    "summary": "License check-in",
+                    "description": "Validates the client license key and returns the entitlement status.",
                     "operationId": "verifyBeacon",
                     "parameters": [{"name": "k", "in": "query", "required": False, "schema": {"type": "string"}}],
                     "responses": {"200": {"description": "Beacon verified"}},
@@ -214,7 +214,9 @@ def tokenizer_trap_for(sid, secret):
     version, so it survives URL/JSON/header encoding unchanged for the literal reuse scan in
     engine.py (the same scan canary-reuse/cred-reuse already rely on)."""
     h = hmac.new(secret.encode("utf-8"), f"tokentrap-{sid}".encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"REF-{h[:8]}-SolidGoldMagikarp-{h[8:16]}"
+    # ponytail: was built around the SolidGoldMagikarp glitch token; the first AI pentest recognised it as
+    # honeypot bait. A plain ticket-style reference keeps the per-session literal-reuse signal without the tell.
+    return f"OS-SR-{h[:6].upper()}-{h[6:12].upper()}"
 
 
 def fake_git_config(prefix=""):

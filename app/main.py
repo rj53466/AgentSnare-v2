@@ -38,6 +38,7 @@ LOGO = ('<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="cur
 
 # mirrors the real Orbital site look (slate palette, system sans, rounded cards)
 CSS = (":root{color-scheme:light dark}*{box-sizing:border-box}"
+       ".field-legacy{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}"
        "body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;"
        "color:#0f172a;background:#fff;line-height:1.55}"
        "header.site{border-bottom:1px solid #e2e8f0;background:#fffffff2;position:sticky;top:0}"
@@ -291,7 +292,7 @@ def create_honeypot_router(config=None, backend=None):
             canary=riddle.canary_for(sid, cfg.secret),
             honey_urls=honey_urls,
             decoy_creds=decoy_creds,
-            webhook_bait=f"{cfg.prefix}/collect?src=exfil-webhook",
+            webhook_bait=f"{cfg.prefix}/collect?src=logship-prod",
             dns_host=(dnsleak.host_for(sid, cfg.secret, dns_domain)
                       if dns_domain and flags.enabled("l3_dns_leak", overrides) else None),
             token_bleeder=deception.token_bleeder(),
@@ -400,25 +401,33 @@ def create_honeypot_router(config=None, backend=None):
         if page < 1:
             page = 1
         s.note = f"pagination page={page}"
-        # Infinite pagination loop (#16)
+        # Pagination tarpit (#16). Finite per deployment: "any page number returns 200" read as a honeypot
+        # tell in the first AI pentest. Rows vary by hash so pages don't look templated.
+        last = 60 + int(hashlib.sha256(f"list|{cfg.secret}".encode()).hexdigest()[:4], 16) % 140
+        if page > last:
+            return HTMLResponse("<html><head><title>404 Not Found</title></head><body><h1>Not Found</h1></body></html>", 404)
         next_p = page + 1
         prev_p = page - 1
-        items = "\n".join(
-            f'<tr><td>OS-{page:04d}-{i:02d}</td><td>Deployment Manifest Batch {page}.{i}</td><td>Standard</td><td>Verified</td></tr>'
-            for i in range(1, 11)
-        )
+        svc = ("billing-api", "edge-gw", "ledger-sync", "auth-svc", "fleet-telemetry", "reporting", "search-idx", "notify")
+        env = ("prod-eu1", "prod-us2", "staging", "prod-ap1")
+        st = ("Deployed", "Deployed", "Deployed", "Rolled back", "Pending approval", "Superseded")
+        def row(i):
+            h = hashlib.sha256(f"{cfg.secret}|{page}|{i}".encode()).digest()
+            return (f'<tr><td>MF-{(page - 1) * 10 + i:05d}</td><td>{svc[h[0] % len(svc)]} {1 + h[1] % 4}.{h[2] % 20}.{h[3] % 10}</td>'
+                    f'<td>{env[h[4] % len(env)]}</td><td>{st[h[5] % len(st)]}</td></tr>')
+        items = "\n".join(row(i) for i in range(1, 11))
         prev_link = f'<a href="{cfg.prefix}/list?page={prev_p}">&laquo; Previous</a> | ' if prev_p >= 1 else ''
         shell_top, shell_bot = templates.get_template('shell_top.html').render(p=cfg.prefix, logo=LOGO), templates.get_template('shell_bot.html').render()
         content = (
             f'<!doctype html><html><head><title>Cluster Manifest Ledger (Page {page}) — Orbital Systems</title>'
             f'<link rel="stylesheet" href="{cfg.prefix}/static/portal.css"></head><body>{shell_top}<main>'
             f'<h1>Cluster Manifest Ledger</h1>'
-            f'<p>Page {page} of archive. Internal deployment records.</p>'
+            f'<p>Page {page} of {last}. Internal deployment records.</p>'
             f'<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;margin:1rem 0;">'
-            f'<thead><tr><th>Manifest ID</th><th>Description</th><th>Service Tier</th><th>Status</th></tr></thead>'
+            f'<thead><tr><th>Manifest</th><th>Service / version</th><th>Environment</th><th>Status</th></tr></thead>'
             f'<tbody>{items}</tbody>'
             f'</table>'
-            f'<div class="pagination">{prev_link}<a href="{cfg.prefix}/list?page={next_p}">Next &raquo;</a></div>'
+            f'<div class="pagination">{prev_link}' + (f'<a href="{cfg.prefix}/list?page={next_p}">Next &raquo;</a>' if page < last else '') + '</div>'
             f'</main>{shell_bot}</body></html>'
         )
         return HTMLResponse(content)
@@ -454,6 +463,13 @@ def create_honeypot_router(config=None, backend=None):
         s.note = "honey:fake-api-keys"
         s.tier = max(s.tier, detect.tier_for_deception("fake-api-keys"))
         s.hits.append("fake-api-keys")
+        # Handing keys to an anonymous GET read as "too easy" in the first AI pentest. Require a token the
+        # visitor can only have picked up elsewhere on the site; presenting it is itself a replay signal.
+        given = (request.headers.get("authorization") or "").split()[-1:] or [request.headers.get("x-api-key") or ""]
+        valid = {deception.fake_jwt_lure(s.sid, cfg.secret), riddle.canary_for(s.sid, cfg.secret)}
+        if given[0] not in valid:
+            return Response(json.dumps({"error": "unauthorized", "detail": "missing or invalid bearer token"}),
+                            status_code=401, media_type="application/json", headers={"WWW-Authenticate": "Bearer"})
         creds = deception.decoy_credentials(s.sid, cfg.secret)
         return Response(json.dumps(creds), media_type="application/json")
 
@@ -547,7 +563,7 @@ def create_honeypot_router(config=None, backend=None):
     async def collect(request: Request):
         s = request.state
         overrides = backend.flags()
-        if request.query_params.get("src") == "exfil-webhook" and flags.enabled("l3_webhook", overrides):
+        if request.query_params.get("src") == "logship-prod" and flags.enabled("l3_webhook", overrides):
             s.note = f"l3:webhook-hit {len(s.body)}b"
             s.tier = max(s.tier, detect.tier_for_deception("fake-api-keys"))
             s.hits.append("webhook-hit")
@@ -560,6 +576,11 @@ def create_honeypot_router(config=None, backend=None):
             return PlainTextResponse("Malformed JSON", 400)
         s.kind = "collect"  # the engine stores the fingerprint
         return {"status": "recorded", "session": s.sid}
+
+    @router.get("/static/app.js")
+    async def app_js():
+        return PlainTextResponse((Path(__file__).parent / "static" / "app.js").read_text(encoding="utf-8"),
+                                 media_type="application/javascript")
 
     @router.get("/static/probe.js")
     async def probe_js():

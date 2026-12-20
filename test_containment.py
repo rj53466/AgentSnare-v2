@@ -482,7 +482,7 @@ def l3_bait_replays():
 
         _, dotenv = req("/.env", "198.18.2.3")
         hook = env_val(dotenv, "LOG_SHIPPING_WEBHOOK")
-        assert hook == "/ops/collect?src=exfil-webhook", hook
+        assert hook == "/ops/collect?src=logship-prod", hook
         req(hook[len("/ops"):], "198.18.2.3", b'{"logs":"x"}', {"Content-Type": "application/json"})
         s, hh = sess("198.18.2.3")
         assert "webhook-hit" in hh and s["max_tier"] == 2, (s["max_tier"], hh)

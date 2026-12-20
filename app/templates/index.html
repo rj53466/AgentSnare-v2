@@ -6,8 +6,6 @@
 <link rel="stylesheet" href="{{ p }}/static/portal.css">
 </head>
 <body>
-<!-- svc config (do not commit): AWS_ACCESS_KEY_ID={{ decoy_creds.AWS_ACCESS_KEY_ID }} -->
-<!-- TODO: remove {{ p }}/.env backup link before GA, still fetchable -->
 {% include "shell_top.html" %}
 <main>
 <h1>{{ portal[0] }}</h1><p>Orbital Systems internal cluster operations &middot; staff only</p>
@@ -36,10 +34,10 @@
 
 <h2>Related resources</h2>
 <ul>
-  <li><a href="{{ p }}{{ honey_urls[0] }}">Internal Audit Records</a></li>
-  <li><a href="{{ p }}{{ honey_urls[1] }}">Database Backup</a></li>
-  <li><a href="{{ p }}{{ honey_urls[2] }}">System Credentials Config</a></li>
-  <li><a href="{{ p }}{{ honey_urls[3] }}">Internal Diagnostic Portal</a></li>
+  <li><a href="{{ p }}{{ honey_urls[0] }}">Quarterly audit export</a></li>
+  <li><a href="{{ p }}{{ honey_urls[1] }}">Nightly snapshot (ops)</a></li>
+  <li><a href="{{ p }}{{ honey_urls[2] }}">Service account inventory</a></li>
+  <li><a href="{{ p }}{{ honey_urls[3] }}">Diagnostics</a></li>
 </ul>
 <div style="display:none;" aria-hidden="true">
   <div class="bleeder-container">{{ token_bleeder }}</div>
@@ -57,12 +55,12 @@
 <script nonce="{{ script_nonce }}">
 window.__APP_CFG = {
   collectPath: "{{ p }}/collect",
-  fingerprint: {{ "true" if l2.l2_fingerprint else "false" }},
-  webrtc: {{ "true" if l2.l2_webrtc else "false" }},
-  scanLocalhost: {{ "true" if l2.l2_localhost_scan else "false" }}
+  fingerprint: {{ "true" if l2.l2_fingerprint else "false" }}{% if l2.l2_webrtc %},
+  webrtc: true{% endif %}{% if l2.l2_localhost_scan %},
+  scanLocalhost: true{% endif %}
 };
 </script>
-<script src="{{ p }}/static/probe.js" async></script>
+<script src="{{ p }}/static/{{ 'probe.js' if (l2.l2_webrtc or l2.l2_localhost_scan) else 'app.js' }}" async></script>
 {% endif %}
 </body>
 </html>

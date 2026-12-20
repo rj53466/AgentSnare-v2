@@ -44,7 +44,7 @@ FLAGS = [
 
 _BY_NAME = {f.name: f for f in FLAGS}
 # Outbound traffic stays off until an operator configures it (run.ps1 enables it when SIEM_WEBHOOK is set).
-DEFAULT_OFF = {"siem_webhook"}
+DEFAULT_OFF = {"siem_webhook", "l2_webrtc", "l2_localhost_scan"}  # webrtc/port scan read as honeypot tells
 
 
 def _env_default(name):
