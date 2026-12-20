@@ -1,0 +1,43 @@
+"""Plain-HTTP listener that 301-redirects every request to the HTTPS public port, like a stock web server.
+
+Usage: python scripts/http_redirect.py <listen_port> <https_port>
+Sends no Server header (the HTTPS side sends none either), so it doesn't fingerprint as Python.
+"""
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LISTEN, HTTPS = int(sys.argv[1]), int(sys.argv[2])
+HOST_OK = re.compile(r"^[A-Za-z0-9.\-]{1,253}$|^\[[0-9A-Fa-f:]{2,45}\]$")
+
+
+class Redirect(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _go(self):
+        raw = (self.headers.get("Host") or "").strip()
+        host = raw[1:].split("]")[0].join("[]") if raw.startswith("[") else raw.split(":")[0]
+        if not HOST_OK.match(host):
+            host = self.server.server_address[0] if self.server.server_address[0] != "0.0.0.0" else "localhost"
+        port = "" if HTTPS == 443 else f":{HTTPS}"
+        path = self.path if self.path.startswith("/") else "/"
+        body = b"<html><head><title>301 Moved Permanently</title></head><body><h1>Moved Permanently</h1></body></html>\n"
+        self.send_response_only(301)
+        self.send_header("Date", self.date_time_string())
+        self.send_header("Location", f"https://{host}{port}{path}")
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(0 if self.command == "HEAD" else len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = _go
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    print(f"http redirect listening on :{LISTEN} -> https port {HTTPS}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", LISTEN), Redirect).serve_forever()  # nosec B104 - public redirect by design

@@ -26,7 +26,9 @@ $tlsMode = if ($env:AGENTSNARE_TLS) { $env:AGENTSNARE_TLS.ToLower() } else { "of
 # plain HTTP to Orbital on 4002, which forwards those headers on to the honeypot unchanged.
 # Every external client hits this first; there is no direct-TLS path into Orbital anymore.
 $ja3ProxyOn = $env:AGENTSNARE_JA3_PROXY -ne '0'
-$ja3ProxyPort = "4001"
+# Public HTTPS port: AGENTSNARE_PUBLIC_PORT=443 for a stock-looking site. AGENTSNARE_HTTP_REDIRECT_PORT=80 adds http->https.
+$ja3ProxyPort = if ($env:AGENTSNARE_PUBLIC_PORT) { $env:AGENTSNARE_PUBLIC_PORT } else { "4001" }
+$redirectPort = $env:AGENTSNARE_HTTP_REDIRECT_PORT
 if ($ja3ProxyOn -and $tlsMode -eq "only") {
     Write-Host "AGENTSNARE_JA3_PROXY=1 needs the honeypot's plain-http port, but AGENTSNARE_TLS=only disables it. Use AGENTSNARE_TLS=off or both." -ForegroundColor Red
     exit 1
@@ -64,7 +66,8 @@ $hpHttpsPort = 8443; $dbHttpsPort = 8543; $orbHttpsPort = 4443
 $hpUrl = if ($tlsMode -eq "only") { "https://127.0.0.1:8000" } else { "http://127.0.0.1:8000" }
 
 $portsToCheck = @(8000, 8501, 4002)
-if ($ja3ProxyOn) { $portsToCheck += 4001 }
+if ($ja3ProxyOn) { $portsToCheck += [int]$ja3ProxyPort }
+if ($ja3ProxyOn -and $redirectPort) { $portsToCheck += [int]$redirectPort }
 if ($tlsMode -eq "both") { $portsToCheck += @($hpHttpsPort, $dbHttpsPort, $orbHttpsPort) }
 foreach ($port in $portsToCheck) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
@@ -114,6 +117,9 @@ if ($ja3ProxyOn) {
     $env:JA3_PROXY_PORT = $ja3ProxyPort
     $env:JA3_PROXY_BACKEND = "http://127.0.0.1:4002"
     $allProcesses += Start-Process $py -ArgumentList @($pyArgs + "ja3_proxy.py") -NoNewWindow -PassThru
+    if ($redirectPort) {
+        $allProcesses += Start-Process $py -ArgumentList @($pyArgs + @("scripts\http_redirect.py", $redirectPort, $ja3ProxyPort)) -NoNewWindow -PassThru
+    }
 }
 
 
@@ -144,7 +150,7 @@ Write-Host "====================================================================
 Write-Host " TLS mode: $tlsMode" -ForegroundColor Magenta
 if ($orb) {
     if ($ja3ProxyOn) {
-        Write-Host " [REAL SITE] Orbital Systems:    https://127.0.0.1:4001/ (via JA3 Proxy)" -ForegroundColor Cyan
+        Write-Host " [REAL SITE] Orbital Systems:    https://127.0.0.1:$ja3ProxyPort/ (via JA3 Proxy)" -ForegroundColor Cyan
     } else {
         Write-Host " [REAL SITE] Orbital Systems:    http://127.0.0.1:4002/" -ForegroundColor Cyan
     }
