@@ -28,7 +28,7 @@ DIST_DIR = Path(__file__).resolve().parents[1] / "dashboard-pro" / "dist"  # the
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from app import analyst, attrib, breadcrumbs, export, report, detect, flags, incidents, outputs, protected_sites, riddle, settings, siem, store  # noqa: E402
+from app import analyst, attrib, breadcrumbs, export, intel, report, detect, flags, incidents, outputs, protected_sites, riddle, settings, siem, store  # noqa: E402
 from auth_mfa import mfa_router, ACTIVE_MFA_SESSIONS, SESSION_COOKIE, csrf_for
 
 
@@ -828,6 +828,72 @@ def api_report_pdf(days: int = Query(7, ge=1, le=90), authed: bool = Depends(ver
     with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
         pdf = report.build_pdf(conn, days)
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="agentsnare-report.pdf"', "Cache-Control": "no-store"})
+
+
+# ---- Phase 7.8: opt-in intel sharing. Off by default; recipients pull via read-only TAXII 2.1 with their own token ----
+class IntelConsentRequest(BaseModel):
+    enabled: bool
+    note: str = ""
+
+
+@app.get("/api/intel")
+def api_intel_status(authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        return intel.status(conn)
+
+
+@app.put("/api/intel")
+def api_intel_consent(req: IntelConsentRequest, authed: bool = Depends(verify_token)):
+    """Returns the recipient feed token once, on opt-in. Opting out revokes it immediately."""
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        return intel.set_consent(conn, req.enabled, note=req.note)
+
+
+@app.get("/api/intel/preview")
+def api_intel_preview(days: int = Query(30, ge=1, le=365), authed: bool = Depends(verify_token)):
+    """Exactly what the feed would serve, available whether or not sharing is on."""
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        return intel.bundle(conn, days)
+
+
+TAXII = "application/taxii+json;version=2.1"
+
+
+def _taxii_auth(authorization: Optional[str]):
+    tok = authorization.split()[-1] if authorization else ""
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        if not intel.check_feed_token(conn, tok):
+            raise HTTPException(404, "Not Found")  # ponytail: same answer whether sharing is off or the token is wrong
+
+
+@app.get("/taxii2/")
+def taxii_discovery(authorization: Optional[str] = Header(None)):
+    _taxii_auth(authorization)
+    return JSONResponse({"title": "AgentSnare intel", "default": "/taxii2/agentsnare/", "api_roots": ["/taxii2/agentsnare/"]}, media_type=TAXII)
+
+
+@app.get("/taxii2/agentsnare/")
+def taxii_root(authorization: Optional[str] = Header(None)):
+    _taxii_auth(authorization)
+    return JSONResponse({"title": "AgentSnare", "versions": [TAXII], "max_content_length": 10485760}, media_type=TAXII)
+
+
+@app.get("/taxii2/agentsnare/collections/")
+def taxii_collections(authorization: Optional[str] = Header(None)):
+    _taxii_auth(authorization)
+    return JSONResponse({"collections": [{"id": intel.COLLECTION_ID, "title": "AI agent client fingerprints",
+                                          "can_read": True, "can_write": False, "media_types": ["application/stix+json;version=2.1"]}]},
+                        media_type=TAXII)
+
+
+@app.get("/taxii2/agentsnare/collections/{cid}/objects/")
+def taxii_objects(cid: str, authorization: Optional[str] = Header(None)):
+    _taxii_auth(authorization)
+    if cid != intel.COLLECTION_ID:
+        raise HTTPException(404, "Not Found")
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        objs = intel.stix_objects(intel.records(conn))
+    return JSONResponse({"more": False, "objects": objs}, media_type=TAXII)
 
 
 class BreadcrumbRequest(BaseModel):
