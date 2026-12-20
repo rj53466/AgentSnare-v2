@@ -24,7 +24,7 @@ def family_of(model):
 
 def load_rows(conn):
     X, yh, yf, ts = [], [], [], []
-    for r in conn.execute("SELECT f.sid, f.label, s.first_ts FROM session_features f JOIN sessions s USING (sid) WHERE f.label IS NOT NULL"):
+    for r in conn.execute("SELECT f.sid, f.label, s.first_ts FROM session_features f JOIN sessions s USING (sid) WHERE f.label IS NOT NULL ORDER BY s.first_ts, f.sid"):
         lab = json.loads(r["label"])
         if not lab.get("harness"):
             continue
@@ -83,6 +83,7 @@ def main(argv=None):
     ap.add_argument("--threshold", type=float, default=0.6)
     ap.add_argument("--holdout-after", type=float, metavar="UNIX_TIMESTAMP",
                     help="Evaluate on sessions starting at or after this UTC timestamp")
+    ap.add_argument("--check-only", action="store_true", help="Print label coverage without fitting or writing artifacts")
     a = ap.parse_args(argv)
     if not 0 <= a.threshold <= 1:
         ap.error("--threshold must be between 0 and 1")
@@ -93,15 +94,22 @@ def main(argv=None):
         X, yh, yf, timestamps = load_rows(conn)
     finally:
         conn.close()
-    if len(X) < 10:
-        raise SystemExit(f"only {len(X)} labelled sessions; run the matrix first (>=30 per harness)")
     train = list(range(len(X)))
     held = []
     if a.holdout_after is not None:
         train = [i for i, ts in enumerate(timestamps) if ts < a.holdout_after]
         held = [i for i, ts in enumerate(timestamps) if ts >= a.holdout_after]
-        if not train or not held:
+        if not a.check_only and (not train or not held):
             ap.error("--holdout-after must leave sessions on both sides of the cutoff")
+
+    if a.check_only:
+        def counts(indexes):
+            return {"sessions": len(indexes), "harness": dict(Counter(yh[i] for i in indexes)),
+                    "model_family": dict(Counter(yf[i] for i in indexes))}
+        print(json.dumps({"train": counts(train), "holdout": counts(held), "holdout_after": a.holdout_after}, indent=2))
+        return 0
+    if len(train) < 10:
+        raise SystemExit(f"only {len(train)} labelled training sessions; collect more sessions first")
 
     def train_target(y):
         validation = ([X[i] for i in held], [y[i] for i in held]) if held else None

@@ -21,10 +21,14 @@ Open http://127.0.0.1:8511/, enroll a demo administrator and choose Skip in the 
 | Time | Show | Say |
 | --- | --- | --- |
 | 0:00 | Overview | "AgentSnare helps an analyst see what automated visitors did against decoy assets. Today's dashboard contains synthetic evidence." |
-| 0:45 | Incidents and session timeline | "The sample starts with an ordinary request. The later rows show how an analyst can trace the activity and its recorded severity." |
+| 0:45 | Incidents and session timeline | "Expand the example incident on Overview, then open Reports and choose Replay. The timeline shows how an analyst can trace the activity and its recorded severity." |
 | 1:45 | AI Analyst | "Built-in templates summarize the incident and suggest follow-up. Ask 'show AI agents from the last day' to narrow the evidence." |
 | 2:45 | AI Attribution | "The software family is an estimate. Field accuracy depends on validation against labelled data." |
 | 3:30 | Reports | "The timeline and executive report give operations and management a common record. The ATT&CK table shades the techniques observed more frequently." |
 | 4:30 | Close | "The separate VM exercise will validate what gets captured over the deployed network path." |
+
+To rehearse with an installed Microsoft Edge and Python Playwright, run the browser check in the project root. It opens a temporary loopback dashboard, uses disposable credentials and writes marked screenshots plus the sample report.
+
+    python -m scripts.rehearse_director ./demo-evidence
 
 Confirm the incident and report load before presenting. If the dashboard is unavailable, use a PDF exported during rehearsal and keep the synthetic-data disclosure. Stop the dashboard with Ctrl+C after the demo.

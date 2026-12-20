@@ -124,7 +124,7 @@ Details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 5. Installation
 
-See [Operations](OPERATIONS.md) for installation, upgrades and retention, and the [director demo](DIRECTOR_DEMO.md) for a synthetic dashboard walkthrough.
+See [Operations](OPERATIONS.md) for installation, upgrades and retention, and the [director demo](DIRECTOR_DEMO.md) for a synthetic dashboard walkthrough. The [release readiness notes](RELEASE_READINESS.md) record what was verified locally and what remains for deployment acceptance.
 
 ```powershell
 git clone <repository-url> AgentSnare

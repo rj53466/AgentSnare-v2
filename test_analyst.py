@@ -116,9 +116,12 @@ analyst.put_config(db, SEC, {"provider": "openai", "daily_token_cap": 5_000_000}
 replies.append({"filter": {"tier_gte": 3, "ip": "203.0.113.7; DROP TABLE sessions"}})
 q = analyst.ask(db, SEC, "ai agents")
 assert q["source"] == "rules" and q["count"] == 1, q
-replies.append({"filter": {"tier_gte": 3, "harness": "claude-code"}})
-q = analyst.ask(db, SEC, "anything")
-assert q["source"] == "ai:openai", q
+replies.append({"filter": {"tier_gte": 3, "harness": "claude-code", "limit": 1}})
+q = analyst.ask(db, SEC, "tier 3 from Claude Code")
+assert q["source"] == "ai:openai" and q["filter"]["limit"] == 50, q
+replies.append({"filter": {"tier_gte": 3, "hours": 24, "path_contains": "last day"}})
+q = analyst.ask(db, SEC, "show tier 3 from the last day")
+assert q["source"] == "rules" and q["count"] == 1 and q["filter"]["hours"] == 24, q
 srv.shutdown()
 
 # 6.1: bedrock needs base_url; vertex/bedrock request+response shapes round-trip through the mock server

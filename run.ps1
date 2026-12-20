@@ -20,12 +20,12 @@ if ($env:AGENTSNARE_DNS_DOMAIN -and -not $env:AGENTSNARE_FLAG_L3_DNS_LEAK) { $en
 
 $tlsMode = if ($env:AGENTSNARE_TLS) { $env:AGENTSNARE_TLS.ToLower() } else { "off" }
 
-# --- JA3 TLS fingerprint proxy (opt-in: set AGENTSNARE_JA3_PROXY=1) ---
+# --- JA3 TLS fingerprint proxy (enabled by default, set AGENTSNARE_JA3_PROXY=0 for local HTTP) ---
 # WIRED into the client path: this proxy IS the public-facing port. It terminates TLS on 4001,
 # computes JA3 from the raw ClientHello, injects X-JA3/X-JA3-Grease/X-Forwarded-For, and forwards
 # plain HTTP to Orbital on 4002, which forwards those headers on to the honeypot unchanged.
 # Every external client hits this first; there is no direct-TLS path into Orbital anymore.
-$ja3ProxyOn = $true
+$ja3ProxyOn = $env:AGENTSNARE_JA3_PROXY -ne '0'
 $ja3ProxyPort = "4001"
 if ($ja3ProxyOn -and $tlsMode -eq "only") {
     Write-Host "AGENTSNARE_JA3_PROXY=1 needs the honeypot's plain-http port, but AGENTSNARE_TLS=only disables it. Use AGENTSNARE_TLS=off or both." -ForegroundColor Red
@@ -63,7 +63,8 @@ $hpHttpsPort = 8443; $dbHttpsPort = 8543; $orbHttpsPort = 4443
 # Internal loopback scheme: 'only' talks https to the honeypot; 'both'/'off' keep the loopback hop on http.
 $hpUrl = if ($tlsMode -eq "only") { "https://127.0.0.1:8000" } else { "http://127.0.0.1:8000" }
 
-$portsToCheck = @(8000, 8501, 4001, 4002)
+$portsToCheck = @(8000, 8501, 4002)
+if ($ja3ProxyOn) { $portsToCheck += 4001 }
 if ($tlsMode -eq "both") { $portsToCheck += @($hpHttpsPort, $dbHttpsPort, $orbHttpsPort) }
 foreach ($port in $portsToCheck) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
@@ -134,6 +135,7 @@ if (Test-Path $orbitalPath) {
         $env:ORBITAL_HTTPS_PORT = "$orbHttpsPort"
     }
     $orb = Start-Process "node" -ArgumentList @("`"$orbitalPath`"") -WorkingDirectory $orbitalDir -NoNewWindow -PassThru
+    $allProcesses += $orb
 }
 
 $scheme = if ($tlsMode -eq "only") { "https" } else { "http" }
@@ -141,7 +143,11 @@ Write-Host ""
 Write-Host "==========================================================================" -ForegroundColor Green
 Write-Host " TLS mode: $tlsMode" -ForegroundColor Magenta
 if ($orb) {
-    Write-Host " [REAL SITE] Orbital Systems:    https://127.0.0.1:4001/ (via JA3 Proxy)" -ForegroundColor Cyan
+    if ($ja3ProxyOn) {
+        Write-Host " [REAL SITE] Orbital Systems:    https://127.0.0.1:4001/ (via JA3 Proxy)" -ForegroundColor Cyan
+    } else {
+        Write-Host " [REAL SITE] Orbital Systems:    http://127.0.0.1:4002/" -ForegroundColor Cyan
+    }
     if ($tlsMode -eq "both") { Write-Host "             (also https):       https://127.0.0.1:$orbHttpsPort/" -ForegroundColor Cyan }
 }
 Write-Host " [HONEYPOT]  AgentSnare Bait:    ${scheme}://127.0.0.1:8000/ops" -ForegroundColor Yellow
@@ -167,5 +173,4 @@ try {
     while (-not ($allProcesses | Where-Object { $_.HasExited })) { Start-Sleep -Milliseconds 500 }
 } finally {
     foreach ($p in $allProcesses) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
-    if ($orb -and -not $orb.HasExited) { Stop-Process -Id $orb.Id -Force -ErrorAction SilentlyContinue }
 }

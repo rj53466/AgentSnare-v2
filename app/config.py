@@ -14,6 +14,7 @@ class Config:
     secure_cookie: bool = field(default_factory=lambda: os.environ.get("AGENTSNARE_PROD") == "1")
     rate_limit: int = 120                 # requests per IP per minute
     max_body: int = 64 * 1024             # bytes
+    decoy_rotation_hours: int = field(default_factory=lambda: max(0, int(os.environ.get("AGENTSNARE_DECOY_ROTATION_HOURS", "24"))))
     maze_max_hops: int = 2000             # per session: the tarpit wastes them, never us
     maze_max_bytes: int = 10 * 1024 * 1024
     max_db_bytes: int = 500 * 1024 * 1024  # past this, keep serving bait but stop logging events

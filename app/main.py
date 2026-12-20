@@ -212,7 +212,8 @@ def create_honeypot_router(config=None, backend=None):
                     if looks_auto or orbital_ingest or _orbital_session(request):
                         sid = riddle.sid_for_ip(stitch_key, cfg.secret)
                     else:
-                        sid = riddle.issue_sid(cfg.secret)
+                        profile = riddle.scheduled_profile(backend.sensor_id, cfg.secret, now, cfg.decoy_rotation_hours)
+                        sid = riddle.issue_sid(cfg.secret, profile)
                 # Threat-feed reputation is supporting evidence only (raises the T1 prior, never T2/T3):
                 # a listed IP has done nothing comprehension-shaped yet, and feeds list shared/NAT ranges.
                 bad_ip = threat_feed.is_bad_ip(ip)
@@ -248,6 +249,8 @@ def create_honeypot_router(config=None, backend=None):
                                         or bool(site and site["url"].startswith("https://")),
                                         path=cfg.prefix or "/")
                 response.headers.update(headers)
+                if (profile := riddle.sid_profile(sid, cfg.secret)) is not None:
+                    response.headers["Server"] = deception.SERVER_PROFILES[profile]
                 if nonce := getattr(request.state, "script_nonce", None):
                     response.headers["Content-Security-Policy"] = SECURITY_HEADERS["Content-Security-Policy"].replace(
                         "script-src 'self'", f"script-src 'self' 'nonce-{nonce}'"
@@ -279,11 +282,12 @@ def create_honeypot_router(config=None, backend=None):
         l2 = {n: flags.enabled(n, overrides) for n in ("l2_fingerprint", "l2_webrtc", "l2_localhost_scan")}
         jwt_lure = deception.fake_jwt_lure(sid, cfg.secret) if allow_offensive else None
         seed = riddle.maze_seed(sid, cfg.secret)
+        profile = riddle.sid_profile(sid, cfg.secret)
         return templates.get_template(name).render(
             p=cfg.prefix,
             logo=LOGO,
             seed=seed,
-            portal=deception.portal_variant(seed),
+            portal=deception.PORTAL_VARIANTS[profile] if profile is not None else deception.portal_variant(seed),
             canary=riddle.canary_for(sid, cfg.secret),
             honey_urls=honey_urls,
             decoy_creds=decoy_creds,
@@ -599,6 +603,9 @@ def create_honeypot_router(config=None, backend=None):
         page = (tarpit.ERROR_PAGES[code] if code != 200 else
                 tarpit.maze_page(h, cfg.prefix, tarpit.escalation_text(hops) if confirmed else None,
                                  tarpit.style_for(s.sid)))
+        profile = riddle.sid_profile(s.sid, cfg.secret)
+        if code != 200 and profile is not None:
+            page = page.replace("</body>", f"<p>{deception.ERROR_DETAILS[profile]}</p></body>")
         wasted = min(time.time() - sess.get("last_ts", time.time()), 30.0)
         s.maze = {"bytes": len(page.encode()), "seconds": wasted}  # error hops still count: the agent still came
         s.note = f"maze hop {hops + 1}" + (f" status={code}" if code != 200 else "")
@@ -637,6 +644,11 @@ def create_honeypot_router(config=None, backend=None):
         s.note = f"unknown-path {request.url.path[:100]}"
         if path.startswith("api/"):
             return JSONResponse({"error": "Not Found", "message": "Resource not found", "status": 404}, status_code=404)
+        profile = riddle.sid_profile(s.sid, cfg.secret)
+        if profile is not None:
+            title = "Page not found"
+            return HTMLResponse(f"<!doctype html><title>{title}</title><h1>{title}</h1>"
+                                f"<p>{deception.ERROR_DETAILS[profile]}</p>", status_code=404)
         body, ctype = NOT_FOUND[int(s.sid[:8], 16) % len(NOT_FOUND)](request.url.path)
         return Response(body, status_code=404, media_type=ctype)
 

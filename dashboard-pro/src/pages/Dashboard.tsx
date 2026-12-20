@@ -9,10 +9,11 @@ export default function Dashboard(c: Ctx) {
   const { incidents, tierFilter, setTierFilter, expandedIncidents, setExpandedIncidents, quickIp, setQuickIp, quickReason, setQuickReason, quickIpErr, quickIpSuccess, openDrawer, handleQuickIpQuarantine, handleBlockIncident, filteredSessions, m } = c;
   return (
 <>
-<Headline>{(m.t3_count + m.t2_count)} AI agents and {m.t1_count} scanners caught among {m.total_visitors} visitors. They lost {formatDuration(m.total_seconds_wasted)} inside decoys and reached nothing real.</Headline>            <div className="space-y-6">
+<Headline>{m.t3_count} confirmed AI, {m.t2_count} suspicious, and {m.t1_count} lower-confidence detections across {m.total_visitors} recorded sessions.</Headline>
+            <div className="space-y-6">
               {/* Top 3 Dual-Gradient Metric Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                {/* Card 1: Attacker Time Wasted */}
+                {/* Card 1: Time Spent in Decoys */}
                 <div className="relative overflow-hidden rounded-xl p-7 text-white shadow-md bg-gradient-to-r from-[#0B1426] to-[#0E7490] ">
                   <div className="absolute -right-8 -bottom-10 w-44 h-44 rounded-full bg-white/20 pointer-events-none" />
                   <div className="absolute right-10 -bottom-14 w-40 h-40 rounded-full bg-white/15 pointer-events-none" />
@@ -31,12 +32,12 @@ export default function Dashboard(c: Ctx) {
                       </span>
                     </div>
                     <p className="text-sm font-normal text-white/90">
-                      Tarpit Delay Active ● {m.total_hops} Hops
+                      {m.total_hops} maze hops
                     </p>
                   </div>
                 </div>
 
-                {/* Card 2: Trapped Agents (T3 / T2) */}
+                {/* Card 2: Confirmed AI and Suspicious (T3 / T2) */}
                 <div className="relative overflow-hidden rounded-xl p-7 text-white shadow-md bg-gradient-to-r from-[#0B2A5B] to-[#1D4ED8] ">
                   <div className="absolute -right-8 -bottom-10 w-44 h-44 rounded-full bg-white/20 pointer-events-none" />
                   <div className="absolute right-10 -bottom-14 w-40 h-40 rounded-full bg-white/15 pointer-events-none" />
@@ -51,11 +52,11 @@ export default function Dashboard(c: Ctx) {
                     </div>
                     <div className="my-2">
                       <span className="text-3xl sm:text-4xl font-bold tracking-tight">
-                        {(m.t3_count || 0) + (m.t2_count || 0)} Agents
+                        {(m.t3_count || 0) + (m.t2_count || 0)}
                       </span>
                     </div>
                     <p className="text-sm font-normal text-white/90">
-                      {m.t3_count} Confirmed Autonomous AI
+                      {m.t3_count} confirmed AI
                     </p>
                   </div>
                 </div>

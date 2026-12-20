@@ -3,7 +3,7 @@ import { Shield, ShieldAlert, Activity, Sliders, Search, Cpu, Terminal, Eye, Ser
 import type { Ctx } from '../hooks/useApp';
 
 export default function Sidebar(c: Ctx) {
-  const { sidebarOpen, activeTab, setActiveTab } = c;
+  const { sidebarOpen, activeTab, setActiveTab, s } = c;
   return (
         <aside
           aria-label="Sidebar"
@@ -18,15 +18,15 @@ export default function Sidebar(c: Ctx) {
                 <div className="w-8 h-8 rounded-lg bg-accent/15 dark:bg-accent/25 flex items-center justify-center text-accent-text">
                   <ShieldAlert className="w-4 h-4" />
                 </div>
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-ok-solid border-2 border-white dark:border-[#0B1426] rounded-full"></span>
+                <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 border-2 border-white dark:border-[#0B1426] rounded-full ${s.honeypot_active ? "bg-ok-solid" : "bg-slate-400"}`}></span>
               </div>
               {sidebarOpen && (
                 <div className="min-w-0 flex-1">
                   <h4 className="text-xs font-bold text-[#343a40] dark:text-gray-100 uppercase tracking-wider">
                     Deception Node
                   </h4>
-                  <p className="text-[11px] text-ok font-semibold">
-                    ● Active L7 Honeypot
+                  <p className={`text-[11px] font-semibold ${s.honeypot_active ? "text-ok" : "text-muted"}`}>
+                    {s.honeypot_active ? "Honeypot active" : "Honeypot inactive"}
                   </p>
                 </div>
               )}

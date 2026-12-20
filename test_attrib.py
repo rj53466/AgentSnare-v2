@@ -40,7 +40,17 @@ for i in range(40):
        {"harness": "codex" if fast else "claude-code", "model": "gpt-5" if fast else "claude-sonnet"}, lab=True, start=1000.0 if i < 30 else 2000.0)
 X, yh, yf, _ = train_attrib.load_rows(db)
 assert len(X) == 40 and set(yf) == {"gpt", "claude"}
+from contextlib import redirect_stdout
+from io import StringIO
+
 out = os.path.join(d, "m.pkl")
+coverage = StringIO()
+with redirect_stdout(coverage):
+    assert train_attrib.main(["--db", os.path.join(d, "a.db"), "--out", out,
+                              "--holdout-after", "1500", "--check-only"]) == 0
+coverage = json.loads(coverage.getvalue())
+assert coverage["train"]["harness"] == {"codex": 15, "claude-code": 15}
+assert coverage["holdout"]["sessions"] == 10 and not os.path.exists(out)
 train_attrib.main(["--db", os.path.join(d, "a.db"), "--out", out, "--holdout-after", "1500"])
 m = json.load(open(out + ".json"))
 assert m["holdout_after"] == 1500

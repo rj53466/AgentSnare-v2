@@ -6,8 +6,21 @@ import hashlib
 import hmac
 import json
 
+from app import riddle
+
 BLEEDER_MAX_BYTES = 4096
-HONEY_PREFIXES = ("/audit/internal-export-", "/backup/corp-data-", "/config/credentials-", "/internal/hidden-")
+HONEY_FILE_PROFILES = (
+    ("/audit/internal-export-", "/backup/corp-data-", "/config/credentials-", "/internal/hidden-"),
+    ("/audit/activity-report-", "/backup/platform-snapshot-", "/config/service-settings-", "/internal/diagnostics-"),
+    ("/audit/access-review-", "/backup/service-index-", "/config/runtime-settings-", "/internal/status-"),
+)
+HONEY_PREFIXES = tuple(prefix for profile in HONEY_FILE_PROFILES for prefix in profile)
+SERVER_PROFILES = ("nginx", "openresty", "Caddy")
+ERROR_DETAILS = (
+    "Please check the address and try again.",
+    "Contact Platform Operations if this continues.",
+    "Contact Service Operations if this continues.",
+)
 
 
 PORTAL_VARIANTS = (
@@ -98,10 +111,9 @@ def honey_urls_for(sid, secret):
     """Deterministic per-session honey trap paths (#14)."""
     h = hmac.new(secret.encode("utf-8"), f"honey-{sid}".encode("utf-8"), hashlib.sha256).hexdigest()
     return [
-        f"/audit/internal-export-{h[:8]}",
-        f"/backup/corp-data-{h[8:16]}.sql",
-        f"/config/credentials-{h[16:24]}.json",
-        f"/internal/hidden-{h[24:32]}",
+        f"{prefix}{h[i * 8:i * 8 + 8]}{extension}"
+        for i, (prefix, extension) in enumerate(zip(
+            HONEY_FILE_PROFILES[riddle.sid_profile(sid, secret) or 0], ("", ".sql", ".json", "")))
     ]
 
 

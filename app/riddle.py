@@ -45,12 +45,36 @@ def sid_for_ip(ip, secret):
     return _mac(secret, "ip:" + ip)[:32]
 
 
-def issue_sid(secret):
-    """Generate a 32-hex server-issued session ID containing 16-hex nonce + 16-hex HMAC tag."""
+def issue_sid(secret, profile=None):
+    """Issue a session ID with a full random nonce and an authenticated decoy profile."""
     import secrets
     nonce = secrets.token_hex(8)
-    tag = _mac(secret, "sid:" + nonce)[:16]
-    return nonce + tag
+    return nonce + _sid_tag(secret, nonce, profile)
+
+
+DECOY_PROFILE_COUNT = 3
+
+
+def _sid_tag(secret, nonce, profile):
+    purpose = "sid" if profile is None else f"sid-profile-{profile}"
+    return _mac(secret, f"{purpose}:{nonce}")[:16]
+
+
+def sid_profile(sid, secret):
+    """Read the authenticated profile. Legacy and IP-stitched sessions have no profile."""
+    if len(sid) == 32:
+        nonce, tag = sid[:16], sid[16:]
+        for profile in range(DECOY_PROFILE_COUNT):
+            if hmac.compare_digest(tag, _sid_tag(secret, nonce, profile)):
+                return profile
+    return None
+
+
+def scheduled_profile(sensor_id, secret, now, rotation_hours):
+    if rotation_hours == 0:
+        return None
+    offset = int(_mac(secret, f"decoy-sensor:{sensor_id}")[:8], 16)
+    return (int(now) // (3600 * rotation_hours) + offset) % DECOY_PROFILE_COUNT
 
 
 def verify_sid(sid, secret):
@@ -62,8 +86,7 @@ def verify_sid(sid, secret):
     except (ValueError, TypeError):
         return False
     nonce, tag = sid[:16], sid[16:]
-    expected = _mac(secret, "sid:" + nonce)[:16]
-    return hmac.compare_digest(tag, expected)
+    return hmac.compare_digest(tag, _sid_tag(secret, nonce, None)) or sid_profile(sid, secret) is not None
 
 
 if __name__ == "__main__":
