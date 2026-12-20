@@ -29,6 +29,7 @@ $ja3ProxyOn = $env:AGENTSNARE_JA3_PROXY -ne '0'
 # Public HTTPS port: AGENTSNARE_PUBLIC_PORT=443 for a stock-looking site. AGENTSNARE_HTTP_REDIRECT_PORT=80 adds http->https.
 $ja3ProxyPort = if ($env:AGENTSNARE_PUBLIC_PORT) { $env:AGENTSNARE_PUBLIC_PORT } else { "4001" }
 $redirectPort = $env:AGENTSNARE_HTTP_REDIRECT_PORT
+$env:JA3_PROXY_PORT = $ja3ProxyPort  # set before any service starts: the dashboard health check reads it
 if ($ja3ProxyOn -and $tlsMode -eq "only") {
     Write-Host "AGENTSNARE_JA3_PROXY=1 needs the honeypot's plain-http port, but AGENTSNARE_TLS=only disables it. Use AGENTSNARE_TLS=off or both." -ForegroundColor Red
     exit 1
