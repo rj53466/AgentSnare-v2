@@ -20,7 +20,12 @@ def cef_value(v):
     """CEF extension escaping: backslash and '=' escaped, CR/LF flattened. Attacker text (UA, mission)
     must not forge extra fields (`src=`) or split the line into a second fake event."""
     s = str(v).replace("\\", "\\\\").replace("=", "\\=")
-    return s.replace("\r", " ").replace("\n", " ")
+    return _ctl(s)
+
+
+def _ctl(s):
+    """CR/LF/ESC/NUL and other control characters -> space (no line splitting, no terminal-escape injection into a SIEM console)."""
+    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in s)
 
 
 def format_cef(session, event_name="AI_AGENT_DETECTED", severity=9, event_desc=None):
@@ -57,7 +62,7 @@ def format_cef(session, event_name="AI_AGENT_DETECTED", severity=9, event_desc=N
 def cef_header(v):
     """CEF header escaping: backslash and pipe escaped, CR/LF flattened."""
     s = str(v).replace("\\", "\\\\").replace("|", "\\|")
-    return s.replace("\r", " ").replace("\n", " ")
+    return _ctl(s)
 
 
 def _cef_incident(session):

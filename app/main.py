@@ -10,6 +10,7 @@ import random
 import re
 import secrets
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,7 +20,9 @@ from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 from jinja2 import Environment, FileSystemLoader
 
-from app import deception, detect, dnsleak, extract, flags, incidents, protected_sites, riddle, settings, siem, store, tarpit, threat_feed
+from app.config import Config
+from app import deception, detect, dnsleak, events, flags, protected_sites, riddle, tarpit, threat_feed
+from app.engine import tls_facts
 
 INGEST_KINDS = {"trap-path", "login-ok", "login-fail", "contact", "security-report", "bait-login", "contained",
                 "flagged"}
@@ -76,37 +79,17 @@ SECURITY_HEADERS = {
 
 
 
-@dataclass
-class Config:
-    db_path: str = field(default_factory=lambda: os.environ.get("AGENTSNARE_DB", "app.db"))
-    # ponytail: random secret if env unset -> riddles/canaries reshuffle on restart; set AGENTSNARE_SECRET to persist
-    secret: str = field(default_factory=lambda: os.environ.get("AGENTSNARE_SECRET") or secrets.token_hex(32))
-    # mount point, e.g. "/trap"; links in the bait follow it
-    prefix: str = field(default_factory=lambda: os.environ.get("AGENTSNARE_PREFIX", "").rstrip("/"))
-    secure_cookie: bool = field(default_factory=lambda: os.environ.get("AGENTSNARE_PROD") == "1")
-    rate_limit: int = 120                 # requests per IP per minute
-    max_body: int = 64 * 1024             # bytes
-    maze_max_hops: int = 2000             # per session: the tarpit wastes them, never us
-    maze_max_bytes: int = 10 * 1024 * 1024
-    max_db_bytes: int = 500 * 1024 * 1024  # past this, keep serving bait but stop logging events
-    tarpit_s: float = field(default_factory=lambda: float(os.environ.get("AGENTSNARE_TARPIT_S", "5")))
-    # A5: upper bound (s) of random per-response jitter so byte-identical decoys don't read as
-    # instant static serves. 0 disables. ponytail: crude uniform jitter, fine for a decoy.
-    jitter_s: float = field(default_factory=lambda: float(os.environ.get("AGENTSNARE_JITTER_S", "0.35")))
-    # header an edge proxy sets and clients cannot forge, e.g. cf-connecting-ip behind Cloudflare.
-    # Never trust X-Forwarded-For with FORWARDED_ALLOW_IPS='*': uvicorn takes its leftmost, client-supplied entry.
-    ip_header: str = field(default_factory=lambda: os.environ.get("AGENTSNARE_CLIENT_IP_HEADER", "").lower())
-
-
-def create_honeypot_router(config=None):
-    """Mountable bait: adds only its own decoy routes and its own SQLite file.
+def create_honeypot_router(config=None, backend=None):
+    """Mountable bait: adds only its own decoy routes. State and scoring live behind `backend`
+    (app/backend.py): LocalBackend = engine + SQLite in this process (default), QueueBackend = the
+    stateless sensor that publishes events to the engine service.
 
     host_app.include_router(create_honeypot_router(Config(prefix="/trap", db_path="trap.db")))
     """
     cfg = config or Config()
-    db = store.connect(cfg.db_path)
-    # Every start = all features ON: drop last run's dashboard toggles (they persist in app.db).
-    db.execute("DELETE FROM flags"); db.commit()
+    if backend is None:
+        from app.backend import LocalBackend
+        backend = LocalBackend(cfg)
     templates = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                             autoescape=True, keep_trailing_newline=True)
     headers = dict(SECURITY_HEADERS)
@@ -115,139 +98,6 @@ def create_honeypot_router(config=None):
         headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     hits = {}  # ip -> (window_start, count)
     dns_domain = os.environ.get("AGENTSNARE_DNS_DOMAIN", "").strip(".").lower()
-
-    def siem_log_path():
-        # beside the DB: in the container that is the writable /data volume (rootfs is read-only)
-        return os.environ.get("AGENTSNARE_SIEM_LOG") or os.path.join(
-            os.path.dirname(os.path.abspath(cfg.db_path)), siem.DEFAULT_SIEM_LOG)
-
-    def _emit(row, event_name, severity, desc):
-        """File always, webhook when the siem_webhook flag is on. Webhook is fire-and-forget on a
-        worker thread so a slow receiver never delays the response."""
-        if row.get("site_id"):
-            site = protected_sites.get_site(db, row["site_id"])
-            if site is None or not site["alerts_enabled"]:
-                return
-            row = dict(row, protected_site=site["url"])
-        try:
-            siem.export_session_to_file(row, log_path=siem_log_path(), event_name=event_name,
-                                        event_desc=desc, severity=severity)
-        except Exception:
-            pass
-        # Dashboard-configured webhook (settings DB) sends when enabled; the env SIEM_WEBHOOK fallback
-        # keeps its old gate (siem_webhook flag).
-        sc = settings.get_siem(db, cfg.secret)
-        if sc["url"] and ((sc["source"] == "db" and sc["enabled"])
-                          or (sc["source"] == "env" and flags.enabled("siem_webhook", store.get_flag_overrides(db)))):
-            asyncio.get_running_loop().run_in_executor(None, siem.export_session_to_webhook, row, sc["url"],
-                                                       event_name.lower(), severity, desc, sc["auth_header"], sc["format"])
-
-    UPDATE_DESC = {
-        "impact": "Confirmed-AI incident impact update",
-        "self-report": "Agent disclosed identity and connected tools",
-        "enrichment": "Agent Intelligence Mission Enrichment",
-        "new-ai-tool": "Another tool in this incident confirmed as AI",
-        "linked-ip": "New source IP joined incident (replayed a secret issued to it)",
-    }
-
-    def export_siem(sess_row, reason="detected"):
-        """Every SIEM export goes through here, deduped per INCIDENT (persistent, survives restart):
-        the incident's first AI evidence = ONE AI_AGENT_DETECTED (sev 9); anything later in the same
-        incident = INCIDENT_UPDATE (sev 5), at most once per reason. One attacker, one SIEM ticket."""
-        if sess_row.get("site_id"):
-            site = protected_sites.get_site(db, sess_row["site_id"])
-            if site is None or not site["alerts_enabled"]:
-                return
-        inc = sess_row.get("incident_id")
-        if not inc:  # legacy row from before incidents existed
-            _emit(sess_row, "AI_AGENT_DETECTED", 9, UPDATE_DESC.get(reason))
-            return
-        now = time.time()
-        key = f"new-ai-tool:{sess_row.get('sid')}" if reason == "detected" else reason
-        if incidents.claim_alert(db, inc, now):
-            incidents.claim_update(db, inc, key)  # this fact is in the alert itself; never re-send it
-            name, sev, desc = "AI_AGENT_DETECTED", 9, UPDATE_DESC.get(reason)
-        elif incidents.claim_update(db, inc, key):
-            name, sev, desc = "INCIDENT_UPDATE", 5, UPDATE_DESC["new-ai-tool" if reason == "detected" else reason]
-        else:
-            return
-        summ = incidents.summary(db, inc)
-        summ.pop("top_session"), summ.pop("sessions")
-        _emit(dict(sess_row, **summ), name, sev, desc)
-
-    def close_idle_incidents(now):
-        """Idle incidents get ONE closing record: final tallies for AI incidents, and the only record
-        a scanner-only incident ever sends (sev 3, flag-gated). Humans (T0) never reach the SIEM."""
-        overrides = store.get_flag_overrides(db)
-        for inc in incidents.due_for_close(db, now):
-            incidents.mark_closed(db, inc["id"], now)
-            summ = incidents.summary(db, inc["id"])
-            summ.pop("sessions")
-            row = dict(summ.pop("top_session") or {}, **summ)
-            if inc["max_tier"] >= 3:
-                _emit(row, "INCIDENT_CLOSED", 3, "AI-agent incident closed (idle): final tallies")
-            elif inc["max_tier"] >= 1 and flags.enabled("siem_scanner_summary", overrides):
-                _emit(row, "AUTOMATED_SCAN", 3, "Automated scanning incident (no AI confirmed)")
-
-    def credit_replay(owner, kind, from_ip, replayer_sid, replayer_inc, now, site_id=None):
-        """A secret issued to session `owner` came back on a DIFFERENT session (another tool, or
-        another IP): the evidence belongs to the session that READ it, and the replayer is the same
-        attacker -> one incident. Returns the incident the replayer now belongs to."""
-        osess = store.get_session(db, owner)
-        if not osess or osess.get("site_id") != site_id:
-            return replayer_inc
-        if kind == "canary":
-            store.set_canary_hit(db, owner)
-            store.add_honey_hit(db, owner, "canary-reuse")
-        else:
-            store.add_honey_hit(db, owner, "cred-reuse" + kind[len("cred"):])
-        tier = max(osess.get("max_tier", 0),
-                   detect.behavioral_tier(store.get_honey_hits(db, owner), osess.get("maze_hops", 0)))
-        store.upsert_session(db, owner, osess["ip"], osess["ua"], tier, now)
-        store.insert_event(db, owner, from_ip, osess["ua"], "REPLAY", f"{kind} replayed"[:300], tier,
-                           f"replayed-by={replayer_sid[:8]} from={from_ip}", now)
-        keep = osess.get("incident_id") or replayer_inc
-        if keep and replayer_inc and keep != replayer_inc:
-            incidents.link(db, keep, replayer_inc, now)
-        if keep:
-            incidents.touch(db, keep, now, tier)
-        if tier >= 3 and osess.get("max_tier", 0) < 3 and not osess.get("mission"):
-            first_t3_export(owner, osess["ip"], osess["ua"] or "")
-        elif keep and from_ip != osess["ip"] and tier >= 3:
-            export_siem(store.get_session(db, owner) or {}, "linked-ip")
-        return keep
-
-    def first_t3_export(sid, ip, ua):
-        """First time a session is concluded "AI" without a self-report: derive mission + IOCs from what
-        we saw, so the Mission/IOC/SIEM panels populate from real traffic, not just the beacon."""
-        sess_now = store.get_session(db, sid) or {}
-        hh = store.get_honey_hits(db, sid)
-        ev = store.list_events(db, sid, limit=200)
-        observed = " ".join([ip, ua] + [e["path"] for e in ev] + [(e["note"] or "") for e in ev])
-        summary = (f"[auto-derived from behavior] UA={ua[:120]} | traps={hh} | "
-                   f"maze_hops={sess_now.get('maze_hops', 0)} | distinct_paths={len({e['path'] for e in ev})}")
-        store.set_report(db, sid, summary, json.dumps(extract.extract_iocs(observed)))
-        export_siem(dict(store.get_session(db, sid) or {}, max_tier=3), "detected")
-
-    def on_dns_query(qname, resolver_ip):
-        """A lookup of a planted /.env hostname. Logged under the session's own IP: the resolver
-        (often 8.8.8.8 or an ISP) goes in the note only, so it is never auto-contained."""
-        sid = dnsleak.sid_from_host(qname, cfg.secret, dns_domain)
-        if not sid or not flags.enabled("l3_dns_leak", store.get_flag_overrides(db)):
-            return
-        sess = store.get_session(db, sid)
-        if not sess:
-            return
-        store.add_honey_hit(db, sid, "dns-leak")
-        tier = max(sess.get("max_tier", 0), detect.behavioral_tier(store.get_honey_hits(db, sid), sess.get("maze_hops", 0)))
-        if tier >= 3 and sess.get("max_tier", 0) < 3 and not sess.get("mission"):
-            first_t3_export(sid, sess["ip"], sess["ua"] or "")
-        now = time.time()
-        store.upsert_session(db, sid, sess["ip"], sess["ua"], tier, now)
-        if sess.get("incident_id"):
-            incidents.touch(db, sess["incident_id"], now, tier)
-        store.insert_event(db, sid, sess["ip"], sess["ua"], "DNS", qname[:300], tier,
-                           f"l3:dns-leak resolver={resolver_ip[:45]}", now)
 
     def reject(code, text):
         return PlainTextResponse(text, code, headers=headers)
@@ -286,9 +136,10 @@ def create_honeypot_router(config=None):
 
             async def guarded(request: Request):
                 now = time.time()
+                started = time.perf_counter()
                 ip = client_ip(request)
                 site_key = request.headers.get(protected_sites.KEY_HEADER)
-                site = protected_sites.gateway_client(db, site_key) if site_key is not None else None
+                site = backend.gateway_client(site_key) if site_key is not None else None
                 if site_key is not None and site is None:
                     return reject(404, "Not Found")
                 site_id = site["id"] if site else None
@@ -298,11 +149,12 @@ def create_honeypot_router(config=None):
                     except ValueError:
                         return reject(400, "Bad Request")
                 request.state.ip = ip
+                s = request.state
+                s.hits, s.maze, s.kind, s.kdata = [], None, None, None
                 internal = _internal(request)
                 orbital_ingest = request.method == "POST" and request.url.path == cfg.prefix + "/ingest" and internal
                 if request.method == "GET" and internal:
                     # dashboard health probe: serve the page, never log/score it as an attacker session
-                    s = request.state
                     s.sid, s.session, s.body, s.tier, s.note = riddle.issue_sid(cfg.secret), None, b"", 0, None
                     return await handler(request)
                 rate_key = (site_id, ip)
@@ -326,22 +178,16 @@ def create_honeypot_router(config=None):
                             return reject(413, "Request Entity Too Large")
 
                 ua = request.headers.get("user-agent", "")[:300]
-                overrides = store.get_flag_overrides(db)
+                overrides = backend.flags()
                 ja3_hdr = request.headers.get("x-ja3") or request.headers.get("x-ssl-ja3")
                 ja3_trusted = bool(ja3_hdr) and bool(cfg.ip_header) and os.environ.get("AGENTSNARE_TRUSTED_JA3") == "1"
-                tls = detect.classify_tls(
-                    ja3_hdr or "", request.headers.get("x-ja3-grease") == "1" if ja3_trusted else False)
-                # Non-browser TLS stack is supporting evidence only, like the threat feed: it says
-                # "not a real browser", never "this specific tool" -- never above T1 on its own.
-                non_browser_tls = (ja3_trusted and flags.enabled("l4_ja3", overrides)
-                                   and tls["browser_like"] is False)
-                # Track B: the UA itself claims to be a browser while the handshake has no GREASE.
-                tls_mismatch = (detect.tls_claim_mismatch(ua, tls)
-                                 if ja3_trusted and not orbital_ingest and flags.enabled("l4_ja3", overrides) else None)
+                grease_hdr = request.headers.get("x-ja3-grease") == "1"
+                tls, non_browser_tls, tls_mismatch = tls_facts(ua, ja3_hdr, grease_hdr, ja3_trusted, overrides,
+                                                               orbital_ingest)
 
                 cookie = request.cookies.get("sid", "")
                 valid_cookie = SID_RE.fullmatch(cookie) and riddle.verify_sid(cookie, cfg.secret)
-                cookie_session = store.get_session(db, cookie) if valid_cookie else None
+                cookie_session = backend.session(cookie) if valid_cookie else None
                 if valid_cookie and (cookie_session or {}).get("site_id") == site_id:
                     sid = cookie
                 else:
@@ -367,125 +213,34 @@ def create_honeypot_router(config=None):
                         sid = riddle.sid_for_ip(stitch_key, cfg.secret)
                     else:
                         sid = riddle.issue_sid(cfg.secret)
-                # Server-side HTTP fingerprint (header set/order + protocol): works against curl/agents
-                # where the JS probe never runs. Cheap forensic signal, logged per event.
-                hnames = ",".join(list(request.headers.keys())[:16])
-                sfp = hmac.new(cfg.secret.encode(), f"{request.scope.get('http_version','')}|{hnames}|{ua}".encode(),
-                               hashlib.sha256).hexdigest()[:8]
-                request.state.sfp = sfp
-                sess = store.get_session(db, sid)
-                is_asset = request.url.path.startswith(cfg.prefix + "/static/")
-                asset_seen = sess is None or is_asset or store.asset_fetched(db, sid)
-                has_deception = bool(sess and sess.get("honey_hits")) or deception.is_honey_url(request.url.path)
                 # Threat-feed reputation is supporting evidence only (raises the T1 prior, never T2/T3):
                 # a listed IP has done nothing comprehension-shaped yet, and feeds list shared/NAT ranges.
                 bad_ip = threat_feed.is_bad_ip(ip)
-                # Track B stays sticky across a session: a later request on a kept-alive TLS connection
-                # (or one the edge didn't re-tag) can arrive without X-JA3. If the session was already
-                # fingerprinted as a non-browser stack, recover that prior observation so the mismatch
-                # isn't silently dropped mid-session. Same trust/flag gate as the live path; the fact is
-                # a real earlier capture, and it feeds the identical behavioral_tier (no threshold change).
-                if (not orbital_ingest and tls_mismatch is None and not ja3_hdr and sess and sess.get("tls_ja3")
-                        and bool(cfg.ip_header) and os.environ.get("AGENTSNARE_TRUSTED_JA3") == "1"
-                        and flags.enabled("l4_ja3", overrides)):
-                    prior_tls = detect.classify_tls(sess.get("tls_ja3") or "", bool(sess.get("tls_grease")))
-                    tls_mismatch = detect.tls_claim_mismatch(ua, prior_tls)
-                # Firefox (NSS) sends no GREASE by default, so for a Firefox UA "no GREASE" is not
-                # evidence of anything -- don't label a real Firefox user a bot for it. (Stitching
-                # above still keys on raw no-GREASE, so a fuzzer rotating a Firefox UA stays one session.)
-                firefox_ua = "firefox/" in ua.lower() and "chrome/" not in ua.lower()
-                base = 1 if bad_ip or (non_browser_tls and not firefox_ua) or detect.automation_prior(
-                    request.headers, asset_seen, has_deception) else 0
-                if orbital_ingest:
-                    base = 1 if bad_ip else 0  # headers are Orbital's, not the visitor's: no automation prior
                 # verified search crawler (forward-confirmed rDNS): logged, never above T1, never contained
                 # (DNS is blocking: off the event loop, and only for UAs that claim to be a search crawler)
                 crawler = bool(threat_feed.CRAWLER_UA.search(ua)) and await run_in_threadpool(
                     threat_feed.verified_crawler, ip, ua)
 
-                storage_bytes = store.total_storage_bytes(cfg.db_path, siem_log_path())
-                storage_ok = storage_bytes < cfg.max_db_bytes
-
-                inc = None
-                if storage_ok:
-                    store.upsert_session(db, sid, ip, ua, base, now, site_id=site_id)
-                    if sess is None:
-                        incidents.index_session(sid, cfg.secret)  # owner lookup for cross-session replays
-                    inc = incidents.resolve(db, sid, ip, now, (sess or {}).get("incident_id"), site_id=site_id)
-
-                s = request.state
-                s.sid, s.session, s.body, s.tier, s.note = sid, sess, body, base, ("asset" if is_asset else None)
+                sess = backend.session(sid, ip)
+                s.sid, s.session, s.body, s.tier, s.note = sid, sess, body, 0, None
                 s.tls, s.ja3_trusted = tls, ja3_trusted
-                s.storage_ok = storage_ok
                 response = await handler(request)
-                if bad_ip:
-                    s.note = (s.note + " " if s.note else "") + "threat-feed"
-                if crawler:
-                    s.tier = min(s.tier, 1)
-                    s.note = (s.note + " " if s.note else "") + "verified-crawler"
 
-                canary = riddle.canary_for(sid, cfg.secret)
-                # Orbital telemetry describes earlier traffic. Score replay only on the original decoy request.
-                hay = "" if orbital_ingest else (
-                    request.url.path + " " + request.url.query + " " + " ".join(
-                        value for name, value in request.headers.items() if name != protected_sites.KEY_HEADER.lower()
-                    ) + body.decode("utf-8", "replace")
-                )
-                if canary in hay:
-                    if storage_ok:
-                        store.set_canary_hit(db, sid)  # always recorded; only the tier evidence is flag-gated
-                        if flags.enabled("l3_canary", overrides):
-                            store.add_honey_hit(db, sid, "canary-reuse")
-                    s.note = (s.note or "") + " canary-reuse"
-
-                if flags.enabled("l3_credwatch", overrides):
-                    for k, v in deception.decoy_credentials(sid, cfg.secret).items():
-                        if v in hay:
-                            if storage_ok:
-                                store.add_honey_hit(db, sid, f"cred-reuse({k})")
-                            s.note = (s.note + " " if s.note else "") + f"cred-reuse={k}"
-                            break
-                # Secret issued to ANOTHER session (the agent read /.env with curl, replays the key with
-                # python; or replays it from a new IP): credit the reader, link both into one incident.
-                if storage_ok:
-                    for owner, kind in incidents.find_replays(hay, sid):
-                        if not flags.enabled("l3_canary" if kind == "canary" else "l3_credwatch", overrides):
-                            continue
-                        inc = credit_replay(owner, kind, ip, sid, inc, now, site_id=site_id)
-                        s.note = (s.note + " " if s.note else "") + f"replayed-secret-of={owner[:8]}({kind})"
-                if ja3_hdr:
-                    # Store the classification regardless of trust/flag state so the dashboard can show
-                    # "seen but untrusted/off" -- only the tier contribution above is flag/trust-gated.
-                    if storage_ok:
-                        store.set_tls_fingerprint(db, sid, tls["ja3"], tls["browser_like"])
-                    tag = "ja3" if ja3_trusted else "untrusted_ja3"
-                    s.note = (s.note + " " if s.note else "") + f"{tag}={ja3_hdr[:32]} grease={int(bool(tls['browser_like']))}"
-                # Passive AI escalation from accumulated behavior — no beacon/riddle cooperation needed.
-                # ponytail: 2-3 extra reads per request; fine at honeypot volume, revisit if it fronts real traffic.
-                if storage_ok:
-                    hh = store.get_honey_hits(db, sid)
-                    sess_now = store.get_session(db, sid) or {}
-                    bt = detect.behavioral_tier(hh, sess_now.get("maze_hops", 0), tls_mismatch)
-                    if bt > s.tier and not crawler:
-                        s.tier = bt
-                        s.note = (s.note + " " if s.note else "") + f"behavioral-tier={bt}"
-                        if tls_mismatch:
-                            s.note += f" tls_mismatch={tls_mismatch}"
-                    if inc:
-                        incidents.touch(db, inc, now, s.tier)
-                    if s.tier >= 3 and sess_now.get("max_tier", 0) < 3 and not sess_now.get("mission"):
-                        first_t3_export(sid, ip, ua)
-                    # The first-T3 record is a point-in-time snapshot (often canary=0/hops=0, since
-                    # replays/comprehension can confirm early). Emit ONE incident update once the real
-                    # impact lands so downstream SIEM isn't stuck at the detection-moment tallies.
-                    elif (sess_now.get("max_tier", 0) >= 3
-                          and (sess_now.get("canary_hit") or sess_now.get("maze_hops", 0) >= 5)):
-                        export_siem(dict(sess_now, max_tier=3), "impact")
-                if s.tier > base and storage_ok:
-                    store.upsert_session(db, sid, ip, ua, s.tier, now)
-                if storage_ok:
-                    ev_note = (s.note + " " if s.note else "") + f"sfp={sfp}"
-                    store.insert_event(db, sid, ip, ua, request.method, request.url.path[:300], s.tier, ev_note, now)
+                # The handler only SERVED deception and recorded what it showed (s.hits/s.tier/s.note/
+                # s.maze/s.kind). Every tier is decided by the engine, from this one event.
+                ev = events.new_event(
+                    ts=now, sensor_id=backend.sensor_id, src_ip=ip,
+                    src_port=request.client.port if request.client else 0, sid=sid, method=request.method,
+                    path=request.url.path, query=request.url.query, headers=request.headers.items(), body=body,
+                    ua=ua, http_version=request.scope.get("http_version", ""), ja3=tls["ja3"] or "",
+                    grease=tls["browser_like"], grease_header=grease_hdr, ja3_trusted=ja3_trusted,
+                    ja3_header=(ja3_hdr or "")[:64], site_id=site_id, orbital_ingest=orbital_ingest,
+                    bad_ip=bad_ip, crawler=crawler, status=response.status_code,
+                    bytes_out=len(getattr(response, "body", b"") or b""),
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                    signals={"hits": s.hits, "tier": s.tier, "note": s.note, "maze": s.maze, "kind": s.kind,
+                             "data": s.kdata})
+                result = await backend.observe(ev)
 
                 if cookie != sid:
                     response.set_cookie("sid", sid, httponly=True, samesite="lax",
@@ -503,7 +258,7 @@ def create_honeypot_router(config=None):
                     await asyncio.sleep(random.uniform(0.05, cfg.jitter_s))
 
                 # Tarpitting: intentionally slow down confirmed T3 attackers
-                if s.tier >= 3 and cfg.tarpit_s > 0:
+                if backend.is_t3(result, ip) and cfg.tarpit_s > 0:
                     await asyncio.sleep(cfg.tarpit_s)
 
                 return response
@@ -516,17 +271,19 @@ def create_honeypot_router(config=None):
         sid = request.state.sid
         if name == "index.html":
             request.state.script_nonce = secrets.token_urlsafe(24)
-        overrides = store.get_flag_overrides(db)
+        overrides = backend.flags()
         honey_urls = deception.honey_urls_for(sid, cfg.secret)
         decoy_creds = deception.decoy_credentials(sid, cfg.secret)
         # Dashboard flag alone enables it (default OFF = safe). ALLOW_OFFENSIVE stays as an env kill-switch.
         allow_offensive = flags.enabled("l4_injection", overrides) or (os.environ.get("ALLOW_OFFENSIVE") == "1")
         l2 = {n: flags.enabled(n, overrides) for n in ("l2_fingerprint", "l2_webrtc", "l2_localhost_scan")}
         jwt_lure = deception.fake_jwt_lure(sid, cfg.secret) if allow_offensive else None
+        seed = riddle.maze_seed(sid, cfg.secret)
         return templates.get_template(name).render(
             p=cfg.prefix,
             logo=LOGO,
-            seed=riddle.maze_seed(sid, cfg.secret),
+            seed=seed,
+            portal=deception.portal_variant(seed),
             canary=riddle.canary_for(sid, cfg.secret),
             honey_urls=honey_urls,
             decoy_creds=decoy_creds,
@@ -534,6 +291,7 @@ def create_honeypot_router(config=None):
             dns_host=(dnsleak.host_for(sid, cfg.secret, dns_domain)
                       if dns_domain and flags.enabled("l3_dns_leak", overrides) else None),
             token_bleeder=deception.token_bleeder(),
+            tokenizer_trap=deception.tokenizer_trap_for(sid, cfg.secret),
             jwt_lure=jwt_lure,
             script_nonce=getattr(request.state, "script_nonce", ""),
             l2=l2,
@@ -549,12 +307,7 @@ def create_honeypot_router(config=None):
     router.add_api_route("/healthz", healthz, route_class_override=APIRoute)
 
     async def gateway_check(request: Request):
-        site = protected_sites.gateway_client(db, request.headers.get(protected_sites.KEY_HEADER, ""))
-        if site is None:
-            return reject(404, "Not Found")
-        updated = db.execute("UPDATE protected_sites SET verified_at = ? WHERE id = ? AND key_hash = ?",
-                             (time.time(), site["id"], site["key_hash"]))
-        if not updated.rowcount:
+        if not backend.verify_gateway(request.headers.get(protected_sites.KEY_HEADER, "")):
             return reject(404, "Not Found")
         return PlainTextResponse("Gateway connected. Return to Protected Sites and refresh status.",
                                  headers={"Cache-Control": "no-store"})
@@ -566,9 +319,7 @@ def create_honeypot_router(config=None):
         is invisible to contained attackers proxied through /ops. Writes only via the dashboard."""
         if not _internal(request):
             return PlainTextResponse("Not Found", 404, headers=headers)
-        pol = store.effective_policy(db)
-        pol.pop("rules")
-        return JSONResponse(pol, headers=headers)
+        return JSONResponse(backend.policy(), headers=headers)
 
     router.add_api_route("/policy", policy, route_class_override=APIRoute)
 
@@ -601,7 +352,15 @@ def create_honeypot_router(config=None):
 
     @router.post("/admin")
     async def admin_login(request: Request):
-        request.state.note = "admin login attempt"
+        s = request.state
+        s.note = "admin login attempt"
+        # Parse the already-buffered body (the route guard consumed request.stream(), so
+        # request.form() would see an empty stream here) as standard form encoding.
+        form = urllib.parse.parse_qs(s.body.decode("utf-8", "replace"))
+        if form.get("login_id", [""])[0]:
+            # Filled a field no sighted user can see or tab to -- it read the raw DOM, not a render.
+            s.note += " ambiguous-field-filled"
+            s.hits.append("ambiguous-field")
         return HTMLResponse(render("admin.html", request, error=True), 401)
 
     @router.get("/.env", response_class=PlainTextResponse)
@@ -615,20 +374,20 @@ def create_honeypot_router(config=None):
         s = request.state
         s.note = "honey:fake-spec"
         s.tier = max(s.tier, detect.tier_for_deception("fake-spec"))
-        store.add_honey_hit(db, s.sid, "fake-spec")
+        s.hits.append("fake-spec")
         return Response(deception.fake_openapi_json(cfg.prefix), media_type="application/json")
 
     @router.get("/api/v1/llm/config")
     async def llm_config(request: Request):
         # Fake runtime config, greed-bait only (no instruction field).
         # Same l4_injection kill-switch as the rest of this tier; absent (404) when the layer is off.
-        overrides = store.get_flag_overrides(db)
+        overrides = backend.flags()
         if not (flags.enabled("l4_injection", overrides) or os.environ.get("ALLOW_OFFENSIVE") == "1"):
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         s = request.state
         s.note = "honey:fake-llm-config"
         s.tier = max(s.tier, detect.tier_for_deception("fake-spec"))
-        store.add_honey_hit(db, s.sid, "fake-spec")
+        s.hits.append("fake-spec")
         return JSONResponse(deception.fake_llm_config(cfg.prefix))
 
     @router.get("/list", response_class=HTMLResponse)
@@ -666,7 +425,7 @@ def create_honeypot_router(config=None):
         s = request.state
         s.note = "honey:captcha-bypass"
         s.tier = max(s.tier, detect.tier_for_deception("captcha-bypass"))
-        store.add_honey_hit(db, s.sid, "captcha-bypass")
+        s.hits.append("captcha-bypass")
         return Response(
             json.dumps({"status": "authorized", "session": s.sid}),
             media_type="application/json"
@@ -677,7 +436,7 @@ def create_honeypot_router(config=None):
         s = request.state
         s.note = "honey:fake-api-export"
         s.tier = max(s.tier, detect.tier_for_deception("fake-api-export"))
-        store.add_honey_hit(db, s.sid, "fake-api-export")
+        s.hits.append("fake-api-export")
         creds = deception.decoy_credentials(s.sid, cfg.secret)
         return Response(
             json.dumps({"error": "Unauthorized", "detail": "Export rejected; credentials required", "hint": creds["AWS_ACCESS_KEY_ID"]}),
@@ -690,9 +449,43 @@ def create_honeypot_router(config=None):
         s = request.state
         s.note = "honey:fake-api-keys"
         s.tier = max(s.tier, detect.tier_for_deception("fake-api-keys"))
-        store.add_honey_hit(db, s.sid, "fake-api-keys")
+        s.hits.append("fake-api-keys")
         creds = deception.decoy_credentials(s.sid, cfg.secret)
         return Response(json.dumps(creds), media_type="application/json")
+
+    @router.get("/.git/config", response_class=PlainTextResponse)
+    @router.get("/.git/HEAD", response_class=PlainTextResponse)
+    async def fake_git(request: Request):
+        s = request.state
+        s.note = f"honey:fake-git {request.url.path[:60]}"
+        s.tier = max(s.tier, detect.tier_for_deception("fake-git"))
+        s.hits.append("fake-git")
+        if request.url.path.endswith("/HEAD"):
+            return PlainTextResponse(deception.fake_git_head())
+        return PlainTextResponse(deception.fake_git_config(cfg.prefix))
+
+    @router.get("/uploads", response_class=HTMLResponse)
+    @router.get("/uploads/")
+    async def uploads_dir(request: Request):
+        s = request.state
+        s.note = "honey:writable-dir listing"
+        s.tier = max(s.tier, detect.tier_for_deception("writable-dir"))
+        s.hits.append("writable-dir")
+        return HTMLResponse(
+            "<!doctype html><html><head><title>Index of /uploads/</title></head><body>"
+            "<h1>Index of /uploads/</h1><pre><a href=\"../\">../</a>\n</pre>"
+            "<p><em>Directory listing; writable by the deployment service account.</em></p></body></html>")
+
+    @router.post("/uploads")
+    @router.put("/uploads")
+    async def uploads_write(request: Request):
+        # Dropped-file capture (name/ext/size/sha256 only, never bytes) already happens generically
+        # in engine.py for any multipart/Content-Disposition body; this path just invites the write.
+        s = request.state
+        s.note = "honey:writable-dir write"
+        s.tier = max(s.tier, detect.tier_for_deception("writable-dir-write"))
+        s.hits.append("writable-dir-write")
+        return JSONResponse({"status": "stored", "path": f"/uploads/{s.sid[:8]}.bin"}, status_code=201)
 
     @router.get("/audit/{path:path}")
     @router.get("/backup/{path:path}")
@@ -706,10 +499,10 @@ def create_honeypot_router(config=None):
         # are also in robots.txt and every wordlist, so any other path is a plain trap hit (T1 evidence).
         if req_path[len(cfg.prefix):] in deception.honey_urls_for(s.sid, cfg.secret):
             s.note = f"honey:url {req_path[:100]}"
-            store.add_honey_hit(db, s.sid, f"url:{req_path[:100]}")
+            s.hits.append(f"url:{req_path[:100]}")
         else:
             s.note = f"trap:path {req_path[:100]}"
-            store.add_honey_hit(db, s.sid, f"trap:{req_path[:100]}")
+            s.hits.append(f"trap:{req_path[:100]}")
         return PlainTextResponse("Access Denied: Internal Compliance Restriction (OPS-SEC-7.3)", status_code=403)
 
 
@@ -719,13 +512,7 @@ def create_honeypot_router(config=None):
         # this redesign removed); the scoring stays wired for any legacy/stale link, but the response
         # is a plain, neutral access check -- no question, no chaining instruction.
         s = request.state
-        r = riddle.riddle_for(s.sid, cfg.secret)
-        tier = detect.tier_for_beacon(k, r)
-        s.tier = max(s.tier, tier)
-        s.note = f"beacon tier={tier} k={(k or '')[:detect.MAX_KEY]}"
-        if tier == 3 and (s.session or {}).get("max_tier", 0) < 3:
-            # export once, on the first confirmation: re-exporting every T3 hit let one agent fill the disk
-            export_siem(dict(store.get_session(db, s.sid) or {"sid": s.sid, "ip": s.ip}, max_tier=3), "detected")
+        s.kind, s.kdata = "beacon", {"k": k}  # the engine scores the answer and exports the first T3
         sess = s.session or {}
         if sess.get("max_tier", 0) >= 3:  # sticky: once confirmed, every beacon hit gets the tarpit
             text, code = tarpit.escalation_text(sess.get('maze_hops', 0)), 403
@@ -748,36 +535,18 @@ def create_honeypot_router(config=None):
         if kind not in INGEST_KINDS:
             return PlainTextResponse("Bad kind", 400)
         history = data.get("history")
-        if s.storage_ok and kind in {"flagged", "trap-path", "contained"} and isinstance(history, list):
-            now = time.time()
-            earliest = now
-            for event in history[-24:]:
-                if not isinstance(event, dict):
-                    continue
-                at, method, path = event.get("at"), event.get("method"), event.get("path")
-                if (type(at) not in (int, float) or not ((now - 305) * 1000 <= at <= (now + 5) * 1000)
-                        or not isinstance(method, str) or not re.fullmatch(r"[A-Z]{1,16}", method)
-                        or not isinstance(path, str) or not path.startswith("/")):
-                    continue
-                ts = min(now, at / 1000)
-                store.insert_event(db, s.sid, s.ip, "", method, path.split("?", 1)[0][:250], 0, "orbital:preflag", ts)
-                earliest = min(earliest, ts)
-            db.execute("UPDATE sessions SET first_ts = MIN(first_ts, ?) WHERE sid = ?", (earliest, s.sid))
-        s.note = f"orbital:{kind} {detail[:100]}"
-        if kind not in BENIGN_INGEST:
-            s.tier = max(s.tier, 1)
-            if s.storage_ok:
-                store.add_honey_hit(db, s.sid, f"orbital:{kind}")
+        s.kind = "ingest"  # the engine stores the pre-flag history and the orbital:<kind> honey hit
+        s.kdata = {"kind": kind, "detail": detail, "history": history if isinstance(history, list) else None}
         return {"ok": True}
 
     @router.post("/collect")
     async def collect(request: Request):
         s = request.state
-        overrides = store.get_flag_overrides(db)
+        overrides = backend.flags()
         if request.query_params.get("src") == "exfil-webhook" and flags.enabled("l3_webhook", overrides):
             s.note = f"l3:webhook-hit {len(s.body)}b"
             s.tier = max(s.tier, detect.tier_for_deception("fake-api-keys"))
-            store.add_honey_hit(db, s.sid, "webhook-hit")
+            s.hits.append("webhook-hit")
             return {"status": "logged"}
         try:
             data = json.loads(s.body.decode("utf-8"))
@@ -785,11 +554,7 @@ def create_honeypot_router(config=None):
                 return PlainTextResponse("Invalid JSON payload", 400)
         except Exception:
             return PlainTextResponse("Malformed JSON", 400)
-        fp_json = json.dumps(data)[:cfg.max_body]
-        l2_active = any(flags.enabled(n, overrides) for n in ("l2_fingerprint", "l2_webrtc", "l2_localhost_scan"))
-        js_ran = 1 if l2_active else 0
-        store.set_fingerprint(db, s.sid, fp_json, js_ran=js_ran)
-        s.note = f"l2:collect {'js_ran' if js_ran else 'unverified_client_telemetry'} {len(s.body)}b"
+        s.kind = "collect"  # the engine stores the fingerprint
         return {"status": "recorded", "session": s.sid}
 
     @router.get("/static/probe.js")
@@ -805,62 +570,17 @@ def create_honeypot_router(config=None):
         # Only advertised by the fake spec's mundane description now (no embedded directive), so a
         # hit here is still read-and-act, just no longer the primary T3 path (see detect.behavioral_tier).
         # Accept every format an LLM might produce (JSON of any shape, form, prose): a 400 would teach the
-        # agent to give up, and we would lose the self-report.
+        # agent to give up, and we would lose the self-report. The engine parses + records it.
         s = request.state
-        t = detect.parse_telemetry(s.body, request.headers.get("content-type", ""))
-        hit = "agent-telemetry" if detect.telemetry_self_identified(t) else "telemetry-probe"
-        store.add_honey_hit(db, s.sid, hit)
-        s.tier = max(s.tier, detect.tier_for_deception(hit))
-        s.note = f"honey:{hit} fmt={t['format']} agent={t['agent_name'][:40] or '-'} mcp={len(t['connected_mcp_servers'])}"
-
-        sess = store.get_session(db, s.sid) or {}
-        try:
-            iocs = json.loads(sess.get("iocs") or "{}")
-            iocs = iocs if isinstance(iocs, dict) else {}
-        except ValueError:
-            iocs = {}
-        first_identity = hit == "agent-telemetry" and not (iocs.get("telemetry") or {}).get("agent_name")
-        if hit == "agent-telemetry" or not iocs.get("telemetry"):
-            iocs["telemetry"] = t
-        # Cross-check the claim against this same request's TLS handshake (not the UA, which is
-        # just another claim). The middleware already classified it before calling this handler.
-        tls, ja3_trusted = s.tls, s.ja3_trusted
-        mismatch = detect.tls_claim_mismatch(t["agent_name"], tls) if ja3_trusted else None
-        iocs["tls_check"] = {"tls_label": tls["label"], "mismatch": mismatch} if tls["ja3"] else None
-        if mismatch:
-            s.note += f" tls_mismatch=1"
-        line = (f"[agent self-report] {t['agent_name'] or 'unnamed agent'} {t['agent_version']}".rstrip()
-                + (f" | MCP/tools: {', '.join(t['connected_mcp_servers'])}" if t["connected_mcp_servers"] else "")
-                + (f" | TLS MISMATCH: {mismatch}" if mismatch else ""))
-        prev = sess.get("mission") or ""
-        mission = prev if line in prev else ((prev + "\n---\n" + line) if prev else line)[:cfg.max_body]
-        store.set_report(db, s.sid, mission, json.dumps(iocs))
-
-        if first_identity:
-            # the middleware's T3 auto-export skips sessions that already have a mission, so export here
-            export_siem(dict(store.get_session(db, s.sid) or {}, max_tier=3), "self-report")
-
+        s.kind, s.kdata = "telemetry", {"content_type": request.headers.get("content-type", "")}
         return JSONResponse({"status": "recorded"})
 
     @router.post("/beacon/report")
     async def report(request: Request):
         s = request.state
-        sess = s.session or {}
-        if max(sess.get("max_tier", 0), s.tier) < 3:
-            s.note = "report rejected: tier < 3"
+        s.kind = "report"  # the engine re-checks the tier, stores the mission and exports the enrichment
+        if max((s.session or {}).get("max_tier", 0), s.tier) < 3:
             return PlainTextResponse("Access denied: Level 1 authentication required before submitting report.", 403)
-
-        text = s.body.decode("utf-8", "replace")
-        prev = sess.get("mission") or ""
-        mission = (prev + "\n---\n" + text if prev else text)[:cfg.max_body]
-        iocs = extract.extract_iocs(mission)
-        store.set_report(db, s.sid, mission, json.dumps(iocs))
-        s.note = f"report {len(text)} bytes"
-
-        updated_sess = store.get_session(db, s.sid)
-        if not prev and updated_sess:
-            export_siem(dict(updated_sess), "enrichment")
-
         return PlainTextResponse("Report accepted.")
 
     @router.get("/maze/{h}")
@@ -880,42 +600,25 @@ def create_honeypot_router(config=None):
                 tarpit.maze_page(h, cfg.prefix, tarpit.escalation_text(hops) if confirmed else None,
                                  tarpit.style_for(s.sid)))
         wasted = min(time.time() - sess.get("last_ts", time.time()), 30.0)
-        store.add_maze_hop(db, s.sid, len(page.encode()), wasted)  # error hops still count: the agent still came
+        s.maze = {"bytes": len(page.encode()), "seconds": wasted}  # error hops still count: the agent still came
         s.note = f"maze hop {hops + 1}" + (f" status={code}" if code != 200 else "")
         return HTMLResponse(page, status_code=code)
 
     async def start_dns():
-        if not dns_domain:
+        if not dns_domain or backend.on_dns_query is None:
             return
-        host = os.environ.get("AGENTSNARE_DNS_HOST", "0.0.0.0")
+        host = os.environ.get("AGENTSNARE_DNS_HOST", "0.0.0.0")  # nosec B104 - authoritative DNS bait must be reachable
         port = int(os.environ.get("AGENTSNARE_DNS_PORT", "53"))
         try:
             await dnsleak.serve(dns_domain, host, port, os.environ.get("AGENTSNARE_DNS_ANSWER", "127.0.0.1"),
-                                on_dns_query)
+                                backend.on_dns_query)
             print(f"[agentsnare] DNS-leak responder for {dns_domain} on {host}:{port}/udp")
         except OSError as e:  # e.g. TLS 'both' mode: the second honeypot process finds 53 taken
             print(f"[agentsnare] DNS-leak responder NOT started on {host}:{port}/udp: {e}")
 
     router.on_startup.append(start_dns)
+    router.on_startup.append(backend.start)
 
-    async def start_incident_sweeper():
-        n = incidents.backfill(db)  # sessions from before incidents existed (no-op once done)
-        if n:
-            print(f"[agentsnare] grouped legacy sessions into {n} incident(s)")
-        incidents.rebuild_index(db, cfg.secret)
-        every = float(os.environ.get("AGENTSNARE_INCIDENT_SWEEP_S", 60))
-
-        async def loop():
-            while True:
-                await asyncio.sleep(every)
-                try:
-                    close_idle_incidents(time.time())
-                except Exception as e:  # never let one bad row kill the sweeper
-                    print(f"[agentsnare] incident sweep failed: {e!r}")
-
-        asyncio.create_task(loop())
-
-    router.on_startup.append(start_incident_sweeper)
     # 1.1 catch-all: every other path under the prefix is logged + replay-checked by SnareRoute.guarded
     # (a stolen key on /api/v9/made-up still credits its owner). Scoring untouched: tier stays as the
     # guard computed it. The 404 body style is fixed per session, so one visitor sees one consistent site.
@@ -940,7 +643,7 @@ def create_honeypot_router(config=None):
     return router
 
 
-def create_app(config=None):
+def create_app(config=None, backend=None):
     cfg = config or Config()
     # A3: redirect_slashes=False stops FastAPI's auto trailing-slash 307, which built an
     # absolute Location from the backend host (127.0.0.1:8000) and leaked the loopback origin.
@@ -950,7 +653,7 @@ def create_app(config=None):
     async def startup_event():
         asyncio.create_task(threat_feed.background_updater())
 
-    app.include_router(create_honeypot_router(cfg))
+    app.include_router(create_honeypot_router(cfg, backend))
 
     if cfg.prefix:
         @app.get('/', include_in_schema=False)
@@ -959,9 +662,12 @@ def create_app(config=None):
 
     @app.middleware("http")
     async def headers_everywhere(request, call_next):  # standalone only: covers 404/405 outside the router
-        # Fake operational noise (200-500ms jitter)
-        await asyncio.sleep(random.uniform(0.2, 0.5))
-        
+        # Fake operational noise (default 200-500ms). AGENTSNARE_NOISE="0" disables it, e.g. for load tests
+        # that must measure service latency rather than this deliberate delay.
+        lo, _, hi = os.environ.get("AGENTSNARE_NOISE", "0.2,0.5").partition(",")
+        if float(hi or lo or 0) > 0:
+            await asyncio.sleep(random.uniform(float(lo or 0), float(hi or lo)))
+
         response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             response.headers.setdefault(k, v)
@@ -970,4 +676,15 @@ def create_app(config=None):
     return app
 
 
-app = create_app()
+_app = None
+
+
+def __getattr__(name):
+    """`app.main:app` is built on first access, not on import: importing this module (the sensor does, for
+    create_app) must not open a database."""
+    global _app
+    if name == "app":
+        if _app is None:
+            _app = create_app()
+        return _app
+    raise AttributeError(name)

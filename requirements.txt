@@ -9,3 +9,7 @@ pillow==13.0.0
 # security: base-env build tool, pinned to a patched version
 setuptools>=78.1.1
 cryptography>=42
+# Phase 2: queue (Redis Streams) + Postgres store
+redis==8.0.1
+psycopg2-binary==2.9.12
+reportlab>=4.0

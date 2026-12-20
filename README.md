@@ -124,6 +124,8 @@ Details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 5. Installation
 
+See [Operations](OPERATIONS.md) for installation, upgrades and retention, and the [director demo](DIRECTOR_DEMO.md) for a synthetic dashboard walkthrough.
+
 ```powershell
 git clone <repository-url> AgentSnare
 cd AgentSnare
@@ -180,6 +182,10 @@ Press Ctrl-C to stop all services. If a window was closed and services are still
 Get-NetTCPConnection -LocalPort 8000,8501,4001,4002 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
 ```
 
+### Scaled (split) mode, optional
+
+The single-process stack above is the default. For many sensors, run the pieces separately (see "Split deployment" in ARCHITECTURE.md): `python -m app.engine_service`, `uvicorn app.sensor:app`, Redis for the queue and, optionally, Postgres (`AGENTSNARE_DB=postgresql://...`).
+
 ## 8. Access the dashboard
 
 Open `http://127.0.0.1:8501/`. On first use, from the same machine (enrollment is loopback-only), create an admin username and password and scan the TOTP QR code with an authenticator app (Microsoft Authenticator, Google Authenticator, etc.). After that, log in with your password plus the 6-digit TOTP code.
@@ -203,6 +209,7 @@ Core modules carry a small assert-based self-check that runs without starting a 
 $env:PYTHONUTF8 = "1"
 .venv\Scripts\python.exe -m app.detect     # tier scoring rules
 .venv\Scripts\python.exe -m app.flags      # feature-flag defaults and precedence
+.venv\Scripts\python.exe test_equivalence.py   # the split engine scores exactly like the single process
 ```
 
 Measured during hardening with a scripted false-positive harness (12 non-AI personas, kept out of this repository): **0 / 40** benign runs flagged, **0 / 60** non-AI runs falsely confirmed as AI (T3).

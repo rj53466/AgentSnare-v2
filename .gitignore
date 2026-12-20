@@ -28,8 +28,6 @@ siem_events.log
 .agentsnare_secret
 dashboard-react/admin_auth.json
 dashboard-react/.mfa_key
-dashboard-react/.mfa_key.*
-dashboard-react/admin_auth.json.*
 certs/*.pem
 certs/*.key
 certs/*.crt
@@ -41,8 +39,6 @@ orbital-systems/artifacts/
 orbital-systems/handoff.md
 *.png.local
 *.local
-*.bak
-eval/results/
 HANDOFF.md
 
 # --- Editor / OS ---
@@ -56,3 +52,11 @@ desktop.ini
 
 # --- Stray TLS/debug captures ---
 *.bin
+
+# --- Phase 3-5 runtime artefacts ---
+siem_deadletter.jsonl
+models/*.pkl
+
+# Keep dashboard authentication backups local.
+dashboard-react/admin_auth.json.bak*
+dashboard-react/.mfa_key.bak*

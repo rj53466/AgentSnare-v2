@@ -139,7 +139,7 @@ def summary(conn, inc):
         "SELECT * FROM sessions WHERE incident_id = ? ORDER BY first_ts", (inc,))]
     sids = [s["sid"] for s in sess]
     per = {r[0]: (r[1], r[2]) for r in conn.execute(
-        f"SELECT sid, COUNT(*), COUNT(DISTINCT NULLIF(ua, '')) FROM events WHERE sid IN ({','.join('?' * len(sids))}) "
+        f"SELECT sid, COUNT(*), COUNT(DISTINCT NULLIF(ua, '')) FROM events WHERE sid IN ({','.join('?' * len(sids))}) "  # nosec B608 - only '?' placeholders
         "GROUP BY sid", sids)} if sids else {}
     for s in sess:
         s["events"], s["n_uas"] = per.get(s["sid"], (0, 1))
@@ -181,12 +181,19 @@ def secret_cores(sid, secret):
     }
 
 
-def index_session(sid, secret):
+def index_session(sid, secret, conn=None):
+    """Remember which session each of its secrets was issued to. `conn` = also write the shared
+    `secret_owners` table, so engine workers on other partitions can credit replays too."""
     if len(_INDEX) >= _INDEX_CAP:
         for k in list(_INDEX)[:_INDEX_CAP // 10]:  # drop oldest 10% (dict keeps insertion order)
             del _INDEX[k]
-    for core, kind in secret_cores(sid, secret).items():
+    cores = secret_cores(sid, secret)
+    for core, kind in cores.items():
         _INDEX[core] = (sid, kind)
+    if conn is not None:
+        for core, kind in cores.items():
+            conn.execute("INSERT INTO secret_owners (core, sid, kind) VALUES (?, ?, ?) ON CONFLICT(core) DO NOTHING",
+                         (core, sid, kind))
 
 
 def rebuild_index(conn, secret, now=None):
@@ -196,20 +203,29 @@ def rebuild_index(conn, secret, now=None):
         index_session(r["sid"], secret)
 
 
-def find_replays(hay, exclude_sid, max_windows=5000):
+def find_replays(hay, exclude_sid, max_windows=5000, conn=None):
     """[(owner_sid, kind)] for secrets of OTHER sessions found in `hay`. Cores are 16 or 24 hex
     chars and can sit inside a longer hex run (AKIA<hex>, ja3 headers), so slide both widths."""
-    found, n = {}, 0
+    found, n, unknown = {}, 0, set()
     for m in _HEX_RUN.finditer(hay):
         run = m.group(0).lower()
         for width in (16, 24):
             for i in range(len(run) - width + 1):
                 n += 1
                 if n > max_windows:
-                    return list(found.values())
-                hit = _INDEX.get(run[i:i + width])
+                    break
+                core = run[i:i + width]
+                hit = _INDEX.get(core)
+                if hit is None and conn is not None:
+                    unknown.add(core)
                 if hit and hit[0] != exclude_sid:
                     found[hit] = hit
+    if unknown:  # other engine workers' sessions: one indexed lookup per request
+        cores = sorted(unknown)[:500]
+        rows = conn.execute(f"SELECT sid, kind FROM secret_owners WHERE core IN ({','.join('?' * len(cores))})", cores).fetchall()  # nosec B608 - only '?' placeholders are interpolated
+        for r in rows:
+            if r["sid"] != exclude_sid:
+                found[(r["sid"], r["kind"])] = (r["sid"], r["kind"])
     return list(found.values())
 
 

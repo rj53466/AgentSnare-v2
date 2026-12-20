@@ -1,0 +1,52 @@
+{
+ "revision": "284dfd3f85b27d96a63e719f3985538b73fb6e15",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "logical_cpus": 12,
+ "queue": "fakeredis TcpFakeServer (stand-in)",
+ "simulated_ips": 5000,
+ "sensors": 2,
+ "agents": 553,
+ "partitions": 4,
+ "client_concurrency": 128,
+ "client_processes": 6,
+ "requests_sent": 27124,
+ "request_errors": {},
+ "wall_seconds": 31.6,
+ "requests_per_second": 857.1,
+ "latency_ms": {
+  "p50": 124.0,
+  "p95": 180.1,
+  "p99": 236.0,
+  "max": 820.0
+ },
+ "queue_drain_seconds_after_last_request": 3.1,
+ "engine_events_per_second": 780.3,
+ "engine": {
+  "processed": 27124,
+  "invalid": 0,
+  "errors": 0
+ },
+ "checks": {
+  "every_ip_tracked_separately": true,
+  "distinct_ips_in_sessions": 5000,
+  "all_agents_t3": true,
+  "agents_t3": 553,
+  "false_t3": 0,
+  "events_sent": 27124,
+  "events_stored": 27124,
+  "no_event_loss": true
+ },
+ "peak_rss_mib": {
+  "queue": 85.6,
+  "engine": 73.8,
+  "sensor1": 111.4,
+  "sensor2": 108.5
+ },
+ "peak_cpu_pct_one_core_100": {
+  "queue": 43.7,
+  "engine": 102.2,
+  "sensor1": 102.2,
+  "sensor2": 102.2
+ },
+ "pass": true
+}

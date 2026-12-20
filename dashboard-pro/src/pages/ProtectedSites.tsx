@@ -1,3 +1,4 @@
+import Headline from '../components/Headline';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -64,7 +65,8 @@ export default function ProtectedSites({ api }: { api: Api }) {
   const connected = setup && sites.some((site) => site.id === setup.id && site.verified_at);
 
   return (
-    <section className="space-y-5 text-slate-900 dark:text-slate-100" aria-labelledby="protected-sites-heading">
+<>
+<Headline>Put the traps in front of a real website and get an alert when an AI agent probes it.</Headline>    <section className="space-y-5 text-slate-900 dark:text-slate-100" aria-labelledby="protected-sites-heading">
       <div>
         <h2 id="protected-sites-heading" className="text-xl font-semibold">Protected Sites</h2>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
@@ -136,10 +138,11 @@ export default function ProtectedSites({ api }: { api: Api }) {
                 </td>
               </tr>
             ))}
-            {!sites.length && <tr><td colSpan={5} className="px-4 py-5 text-slate-500">No sites added yet.</td></tr>}
+            {!sites.length && <tr><td colSpan={5} className="px-4 py-5 text-muted">No sites added yet.</td></tr>}
           </tbody>
         </table>
       </div>
     </section>
+</>
   );
 }

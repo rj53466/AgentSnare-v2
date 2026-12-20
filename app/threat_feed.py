@@ -17,9 +17,9 @@ def update_feed():
     global BAD_IPS
     try:
         req = urllib.request.Request(FEED_URL, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=10) as response:
+        with urllib.request.urlopen(req, timeout=10) as response:  # nosec B310 - fixed https feed URL
             lines = response.read().decode('utf-8').splitlines()
-        
+
         new_ips = set()
         for line in lines:
             line = line.strip()
@@ -27,7 +27,7 @@ def update_feed():
                 # Handle CIDRs simply by taking the base IP (or we could use ipaddress module)
                 ip = line.split('/')[0]
                 new_ips.add(ip)
-        
+
         if new_ips:
             BAD_IPS = new_ips
             logger.info(f"Loaded {len(BAD_IPS)} bad IPs from threat feed.")

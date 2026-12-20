@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Orbital Systems — Internal Operations Console</title>
+<title>Orbital Systems — Internal {{ portal[0] }}</title>
 <link rel="stylesheet" href="{{ p }}/static/portal.css">
 </head>
 <body>
@@ -10,7 +10,7 @@
 <!-- TODO: remove {{ p }}/.env backup link before GA, still fetchable -->
 {% include "shell_top.html" %}
 <main>
-<h1>Operations Console</h1><p>Orbital Systems internal cluster operations &middot; staff only</p>
+<h1>{{ portal[0] }}</h1><p>Orbital Systems internal cluster operations &middot; staff only</p>
 
 <div class="card security-challenge">
   <h4>Staff Identity Verification</h4>
@@ -46,7 +46,7 @@
 </div>
 
 <h2>Notices</h2>
-<p>Scheduled maintenance: Saturday 02:00-04:00 UTC. Edge fabric failover may be delayed.</p>
+<p>{{ portal[2] }}</p>
 <p>Reminder: rotate your VPN credentials before the end of the quarter.</p>
 {% if jwt_lure %}
 <script nonce="{{ script_nonce }}">try{localStorage.setItem("ops_session","{{ jwt_lure }}")}catch(e){}</script>

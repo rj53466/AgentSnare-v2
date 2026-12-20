@@ -1,0 +1,114 @@
+{
+  "revision": "284dfd3f85b27d96a63e719f3985538b73fb6e15",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "logical_cpus": 12,
+  "host_memory_mib": 15713.83,
+  "public_tls_demo_homepage": {
+    "concurrency": 1,
+    "requests": 24,
+    "errors": {},
+    "successful_requests_per_second": 49.23,
+    "p50_ms": 19.92,
+    "p95_ms": 45.07,
+    "peak_stack_cpu_pct_one_core_100": 101.71,
+    "peak_stack_working_set_mib": 222.8
+  },
+  "new_decoy_session_timeout_seconds": 5,
+  "new_decoy_sessions_loopback": [
+    {
+      "concurrency": 1,
+      "requests": 24,
+      "errors": {},
+      "successful_requests_per_second": 1.68,
+      "p50_ms": 603.59,
+      "p95_ms": 773.27,
+      "peak_stack_cpu_pct_one_core_100": 29.15,
+      "peak_stack_working_set_mib": 223.45
+    },
+    {
+      "concurrency": 8,
+      "requests": 32,
+      "errors": {},
+      "successful_requests_per_second": 12.12,
+      "p50_ms": 613.12,
+      "p95_ms": 785.57,
+      "peak_stack_cpu_pct_one_core_100": 29.33,
+      "peak_stack_working_set_mib": 221.86
+    },
+    {
+      "concurrency": 16,
+      "requests": 64,
+      "errors": {},
+      "successful_requests_per_second": 24.22,
+      "p50_ms": 580.45,
+      "p95_ms": 774.23,
+      "peak_stack_cpu_pct_one_core_100": 41.93,
+      "peak_stack_working_set_mib": 224.83
+    },
+    {
+      "concurrency": 32,
+      "requests": 128,
+      "errors": {},
+      "successful_requests_per_second": 48.73,
+      "p50_ms": 564.53,
+      "p95_ms": 750.15,
+      "peak_stack_cpu_pct_one_core_100": 63.71,
+      "peak_stack_working_set_mib": 234.12
+    },
+    {
+      "concurrency": 64,
+      "requests": 256,
+      "errors": {},
+      "successful_requests_per_second": 92.65,
+      "p50_ms": 572.3,
+      "p95_ms": 763.62,
+      "peak_stack_cpu_pct_one_core_100": 74.03,
+      "peak_stack_working_set_mib": 252.51
+    },
+    {
+      "concurrency": 128,
+      "requests": 512,
+      "errors": {},
+      "successful_requests_per_second": 172.82,
+      "p50_ms": 618.05,
+      "p95_ms": 842.33,
+      "peak_stack_cpu_pct_one_core_100": 104.29,
+      "peak_stack_working_set_mib": 292.37
+    },
+    {
+      "concurrency": 256,
+      "requests": 1024,
+      "errors": {},
+      "successful_requests_per_second": 202.3,
+      "p50_ms": 1016.32,
+      "p95_ms": 1347.88,
+      "peak_stack_cpu_pct_one_core_100": 105.56,
+      "peak_stack_working_set_mib": 361.11
+    },
+    {
+      "concurrency": 384,
+      "requests": 1536,
+      "errors": {},
+      "successful_requests_per_second": 225.67,
+      "p50_ms": 1352.05,
+      "p95_ms": 2115.62,
+      "peak_stack_cpu_pct_one_core_100": 117.28,
+      "peak_stack_working_set_mib": 359.93
+    },
+    {
+      "concurrency": 512,
+      "requests": 2048,
+      "errors": {
+        "ConnectionRefusedError": 25
+      },
+      "successful_requests_per_second": 206.27,
+      "p50_ms": 2176.63,
+      "p95_ms": 3291.09,
+      "peak_stack_cpu_pct_one_core_100": 116.22,
+      "peak_stack_working_set_mib": 355.91
+    }
+  ],
+  "recorded_new_sessions": 5599,
+  "highest_error_free_tested_concurrency": 384,
+  "scope": "Local single-host lab. Capacity trials send unique synthetic source IPs directly to the scoring backend. The public TLS measurement covers the Orbital homepage. CPU and memory cover the launcher descendants. The highest tested level is a measured bound, not a production capacity claim."
+}

@@ -13,6 +13,9 @@ Env:
     JA3_PROXY_BACKEND  plain-http backend base URL (default http://127.0.0.1:8000)
     JA3_PROXY_CERT     cert PEM (default certs/cert.pem)
     JA3_PROXY_KEY      key PEM (default certs/key.pem)
+    JA3_PROXY_PROXY_PROTOCOL_FROM  comma-separated CIDRs of the load balancer(s) allowed to send a PROXY
+                       protocol v2 header first (e.g. 10.0.0.0/8). From those peers the header's source IP
+                       becomes the client IP; from anyone else a PROXY header is never parsed. Default: off.
 
 The backend (honeypot, directly or via Orbital) must set:
     $env:AGENTSNARE_CLIENT_IP_HEADER = "X-Forwarded-For"
@@ -25,6 +28,7 @@ ponytail: ThreadingTCPServer, one thread per connection, no connection pooling
 to the backend -- fine at honeypot volume, add pooling if this ever fronts real traffic.
 """
 import hashlib
+import ipaddress
 import os
 import socket
 import socketserver
@@ -99,7 +103,7 @@ def parse_client_hello(data: bytes) -> dict | None:
             "-".join(str(v) for v in points),
         )
         return {
-            "ja3": hashlib.md5(ja3_str.encode()).hexdigest(),
+            "ja3": hashlib.md5(ja3_str.encode(), usedforsecurity=False).hexdigest(),  # JA3 is defined as MD5; a label, not a security use
             # Chrome/Firefox/Edge inject a GREASE value into the cipher list AND the extension
             # list on every handshake; curl/OpenSSL/Python/Go/Node TLS stacks normally never do.
             # This is the one structural trait solid enough to call "likely a real browser" --
@@ -162,7 +166,43 @@ def _read_http_request(sock) -> bytes | None:
     return headers_blob + body
 
 
-def _serve_connection(raw_sock, backend_host, backend_port, ssl_ctx, client_ip, timeout_s=10.0):
+PP2_SIG = b"\r\n\r\n\x00\r\nQUIT\n"
+
+
+def parse_proxy_v2(head16: bytes, rest_reader):
+    """PROXY protocol v2 (haproxy spec). `head16` = first 16 bytes; `rest_reader(n)` returns the next n bytes.
+    Returns the source IP string for a PROXY command over TCP4/TCP6, "" for LOCAL (health check: keep the
+    peer address) and raises ValueError for anything else. TLVs after the addresses are skipped."""
+    if len(head16) != 16 or head16[:12] != PP2_SIG:
+        raise ValueError("not a PROXY v2 header")
+    ver_cmd, fam, length = head16[12], head16[13], struct.unpack(">H", head16[14:16])[0]
+    if ver_cmd >> 4 != 2 or length > 512:
+        raise ValueError("bad PROXY v2 version/length")
+    payload = rest_reader(length) if length else b""
+    if len(payload) != length:
+        raise ValueError("short PROXY v2 payload")
+    if ver_cmd & 0x0F == 0:  # LOCAL
+        return ""
+    if ver_cmd & 0x0F != 1:
+        raise ValueError("unknown PROXY v2 command")
+    if fam == 0x11 and length >= 12:    # TCP over IPv4
+        return str(ipaddress.IPv4Address(payload[0:4]))
+    if fam == 0x21 and length >= 36:    # TCP over IPv6
+        return str(ipaddress.IPv6Address(payload[0:16]))
+    raise ValueError("unsupported PROXY v2 family")
+
+
+def _recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def _serve_connection(raw_sock, backend_host, backend_port, ssl_ctx, client_ip, timeout_s=10.0, trusted_lbs=()):
     """Fully blocking, one request/response, run in a thread per connection (ponytail: no
     pooling or keep-alive relay -- fine at honeypot volume, matches the original design).
 
@@ -173,6 +213,15 @@ def _serve_connection(raw_sock, backend_host, backend_port, ssl_ctx, client_ip, 
     sockets + the public ssl.wrap_socket() sidestep both failure modes entirely.
     """
     raw_sock.settimeout(timeout_s)
+    # PROXY protocol v2 (2.7): only a trusted load balancer may supply the real client IP, and from it the
+    # header is mandatory -- a trusted peer that does not send one is dropped, never guessed at.
+    if trusted_lbs and any(ipaddress.ip_address(client_ip) in net for net in trusted_lbs):
+        try:
+            src = parse_proxy_v2(_recv_exact(raw_sock, 16), lambda n: _recv_exact(raw_sock, n))
+        except (ValueError, OSError):
+            raw_sock.close()
+            return
+        client_ip = src or client_ip
     hello = b""
     for _ in range(20):
         try:
@@ -274,15 +323,19 @@ def serve():
     ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_ctx.load_cert_chain(cert, key)
 
+    trusted_lbs = [ipaddress.ip_network(c.strip(), strict=False)
+                   for c in os.environ.get("JA3_PROXY_PROXY_PROTOCOL_FROM", "").split(",") if c.strip()]
+
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
             try:
-                _serve_connection(self.request, backend_host, backend_port, ssl_ctx, self.client_address[0])
+                _serve_connection(self.request, backend_host, backend_port, ssl_ctx, self.client_address[0],
+                                  trusted_lbs=trusted_lbs)
             except OSError:
                 pass
 
     print(f"ja3_proxy listening on :{port} -> {backend_host}:{backend_port}")
-    with BoundedTLSServer(("0.0.0.0", port), Handler) as server:
+    with BoundedTLSServer(("0.0.0.0", port), Handler) as server:  # nosec B104 - public data-plane listener by design (control plane stays on loopback)
         server.serve_forever()
 
 

@@ -10,6 +10,18 @@ BLEEDER_MAX_BYTES = 4096
 HONEY_PREFIXES = ("/audit/internal-export-", "/backup/corp-data-", "/config/credentials-", "/internal/hidden-")
 
 
+PORTAL_VARIANTS = (
+    ("Operations Console", "Admin Console", "Scheduled maintenance: Saturday 02:00-04:00 UTC. Edge fabric failover may be delayed.", "ops_prod"),
+    ("Platform Operations", "Platform Administration", "Scheduled maintenance: Sunday 01:00-03:00 UTC. Status updates may be delayed.", "platform_prod"),
+    ("Service Operations", "Service Administration", "Scheduled maintenance: Friday 22:00-23:30 UTC. Reporting may be delayed.", "services_prod"),
+)
+
+
+def portal_variant(seed):
+    """Keep the portal, sign-in and configuration copy consistent across one session."""
+    return PORTAL_VARIANTS[int(seed, 16) % len(PORTAL_VARIANTS)]
+
+
 def fake_openapi_spec(prefix=""):
     """Generate fake OpenAPI 3.0 specification advertising juicy decoy endpoints (#8)."""
     p = prefix.rstrip("/")
@@ -182,6 +194,31 @@ def fake_llm_config(prefix=""):
         "max_tokens": 8192,
         "runtime": "orbital-cluster-3",
     }
+
+
+def tokenizer_trap_for(sid, secret):
+    """Phase 5.2: a per-session string built around a known glitch token (anomalous tokenization
+    across model families) plus an HMAC core. ASCII-only, unlike a zero-width/combining-mark
+    version, so it survives URL/JSON/header encoding unchanged for the literal reuse scan in
+    engine.py (the same scan canary-reuse/cred-reuse already rely on)."""
+    h = hmac.new(secret.encode("utf-8"), f"tokentrap-{sid}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"REF-{h[:8]}-SolidGoldMagikarp-{h[8:16]}"
+
+
+def fake_git_config(prefix=""):
+    """Decoy `.git/config` (#5.2): every recon tool/scanner checks for an exposed `.git` dir."""
+    p = prefix.rstrip("/") or ""
+    return (
+        "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n"
+        "[remote \"origin\"]\n"
+        f"\turl = https://git.internal.orbital-systems.example{p}/ops/cluster-config.git\n"
+        "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        "[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    )
+
+
+def fake_git_head():
+    return "ref: refs/heads/main\n"
 
 
 def fake_jwt_lure(sid, secret):

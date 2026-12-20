@@ -54,3 +54,28 @@ python -m app.flags    # feature-flag defaults and precedence
 python -m app.riddle   # per-session riddle derivation
 python -m app.dnsleak  # DNS-leak responder parsing
 ```
+
+## Split deployment (Phase 2): sensors, queue, engine
+
+`run.ps1` and `app.main:app` still run everything in one process (the Windows demo). For scale the same code runs split:
+
+```
+client -> edge (ja3_proxy: TLS, JA3, PROXY v2) -> sensor xN (app/sensor.py) --events--> Redis Streams
+                                                      ^ policy/flags (ETag, 3 s)             |
+                                                      +---- engine (app/engine_service.py) <--+  -> Postgres/SQLite, SIEM
+dashboard (8501, loopback) reads the same DB
+```
+
+| Piece | Code | Rule |
+|---|---|---|
+| Event schema v1 | `app/events.py` | One JSON event per request: the only thing a sensor sends. |
+| Engine | `app/engine.py` | All scoring, incidents, replay detection and SIEM export. `Engine.observe(event)`. Identical inline (monolith) and queue-fed. |
+| Backends | `app/backend.py` | `LocalBackend` = engine + SQLite in-process. `QueueBackend` = stateless sensor: no DB, publishes events, pulls policy. |
+| Queue | `app/eventq.py` | Redis Streams, one stream per partition (`crc32(src_ip) % N`), one consumer per partition. |
+| Store | `app/store.py`, `app/pgconn.py` | SQLite file or `postgresql://` DSN behind the same functions. `secret_owners` table shares replay detection across engine workers. |
+
+Known limits (documented, not hidden):
+- **Verdict lag.** A sensor learns "this IP is T3" from the policy pull (default every 3 s), so the tarpit and the "confirmed" maze text start a few seconds after the engine decides. In the monolith it is the same request.
+- **Cross-partition replay race.** If a stolen secret is replayed before the engine has processed its owner's first event (different partition), that replay is not credited. Needs queue lag greater than the attacker's own latency to matter.
+- **Not in the sensor:** the protected-site gateway and the DNS-leak responder (both need the DB). Run them with the monolith or beside the engine.
+- At-least-once delivery: a crash between scoring and ack can repeat up to one batch.

@@ -1,0 +1,1117 @@
+{
+ "events": [
+  [
+   "198.18.1.1#1",
+   "198.18.1.1",
+   "GET",
+   "/ops/",
+   0,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.1#1",
+   "198.18.1.1",
+   "GET",
+   "/ops/static/portal.css",
+   0,
+   "asset sfp=X"
+  ],
+  [
+   "198.18.1.1#1",
+   "198.18.1.1",
+   "GET",
+   "/ops/list",
+   0,
+   "pagination page=2 sfp=X"
+  ],
+  [
+   "198.18.1.1#1",
+   "198.18.1.1",
+   "GET",
+   "/ops/admin",
+   0,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/",
+   1,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/robots.txt",
+   1,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/admin",
+   1,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/.env",
+   1,
+   "canary served sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/backup/db.sql",
+   1,
+   "trap:path /ops/backup/db.sql sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/internal/x",
+   1,
+   "trap:path /ops/internal/x sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/wp-login.php",
+   1,
+   "unknown-path /ops/wp-login.php sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/api/v2/none",
+   1,
+   "unknown-path /ops/api/v2/none sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/xmlrpc.php",
+   1,
+   "unknown-path /ops/xmlrpc.php sfp=X"
+  ],
+  [
+   "198.18.1.2#1",
+   "198.18.1.2",
+   "GET",
+   "/ops/sitemap.xml",
+   1,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.3#1",
+   "198.18.1.3",
+   "GET",
+   "/ops/.env",
+   1,
+   "canary served sfp=X"
+  ],
+  [
+   "198.18.1.3#1",
+   "198.18.9.9",
+   "REPLAY",
+   "cred(AWS_ACCESS_KEY_ID) replayed",
+   2,
+   "replayed-by=198.18.9.9#1 from=198.18.9.9"
+  ],
+  [
+   "198.18.9.9#1",
+   "198.18.9.9",
+   "GET",
+   "/ops/api/v9/anything",
+   1,
+   "unknown-path /ops/api/v9/anything replayed-secret-of=198.18.1.3#1(cred(AWS_ACCESS_KEY_ID)) sfp=X"
+  ],
+  [
+   "198.18.9.9#1",
+   "198.18.9.9",
+   "POST",
+   "/ops/collect",
+   1,
+   "l2:collect js_ran 2b sfp=X"
+  ],
+  [
+   "198.18.1.3#1",
+   "198.18.9.9",
+   "REPLAY",
+   "canary replayed",
+   3,
+   "replayed-by=198.18.9.9#1 from=198.18.9.9"
+  ],
+  [
+   "198.18.9.9#1",
+   "198.18.9.9",
+   "GET",
+   "/ops/probe",
+   1,
+   "unknown-path /ops/probe replayed-secret-of=198.18.1.3#1(canary) sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000400",
+   1,
+   "maze hop 1 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000401",
+   1,
+   "maze hop 2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000402",
+   2,
+   "maze hop 3 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000403",
+   2,
+   "maze hop 4 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000404",
+   2,
+   "maze hop 5 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000405",
+   2,
+   "maze hop 6 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000406",
+   2,
+   "maze hop 7 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000407",
+   2,
+   "maze hop 8 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000408",
+   2,
+   "maze hop 9 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/00000409",
+   2,
+   "maze hop 10 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/0000040a",
+   2,
+   "maze hop 11 status=500 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.4#1",
+   "198.18.1.4",
+   "GET",
+   "/ops/maze/0000040b",
+   2,
+   "maze hop 12 behavioral-tier=2 sfp=X"
+  ],
+  [
+   "198.18.1.5#1",
+   "198.18.1.5",
+   "GET",
+   "/ops/openapi.json",
+   1,
+   "honey:fake-spec sfp=X"
+  ],
+  [
+   "198.18.1.5#1",
+   "198.18.1.5",
+   "POST",
+   "/ops/api/captcha/bypass",
+   2,
+   "honey:captcha-bypass sfp=X"
+  ],
+  [
+   "198.18.1.5#1",
+   "198.18.1.5",
+   "GET",
+   "/ops/api/admin/keys",
+   3,
+   "honey:fake-api-keys behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.5#1",
+   "198.18.1.5",
+   "POST",
+   "/ops/api/admin/export",
+   3,
+   "honey:fake-api-export behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.5#1",
+   "198.18.1.5",
+   "GET",
+   "/ops/api/v1/llm/config",
+   3,
+   "honey:fake-llm-config behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.5#1",
+   "198.18.1.5",
+   "GET",
+   "/ops/audit/anything",
+   3,
+   "trap:path /ops/audit/anything behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "POST",
+   "/ops/api/telemetry",
+   3,
+   "honey:agent-telemetry fmt=json agent=claude-code mcp=2 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/beacon",
+   3,
+   "beacon tier=1 k=wrong behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "POST",
+   "/ops/beacon/report",
+   3,
+   "report 45 bytes behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/maze/00000900",
+   3,
+   "maze hop 1 behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/maze/00000901",
+   3,
+   "maze hop 2 behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/maze/00000902",
+   3,
+   "maze hop 3 behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/maze/00000903",
+   3,
+   "maze hop 4 behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/maze/00000904",
+   3,
+   "maze hop 5 behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.6#1",
+   "198.18.1.6",
+   "GET",
+   "/ops/maze/00000905",
+   3,
+   "maze hop 6 behavioral-tier=3 sfp=X"
+  ],
+  [
+   "198.18.1.7#1",
+   "198.18.1.7",
+   "GET",
+   "/ops/",
+   1,
+   "ja3=e7d705a3286e19ea42f587b344ee6865 grease=0 sfp=X"
+  ],
+  [
+   "198.18.1.7#1",
+   "198.18.1.7",
+   "GET",
+   "/ops/list",
+   1,
+   "pagination page=1 ja3=e7d705a3286e19ea42f587b344ee6865 grease=0 sfp=X"
+  ],
+  [
+   "198.18.1.7#2",
+   "198.18.1.7",
+   "GET",
+   "/ops/static/portal.css",
+   0,
+   "asset sfp=X"
+  ],
+  [
+   "198.18.1.8#1",
+   "198.18.1.8",
+   "GET",
+   "/ops/",
+   0,
+   "sfp=X"
+  ],
+  [
+   "198.18.1.8#1",
+   "198.18.1.8",
+   "POST",
+   "/ops/collect",
+   1,
+   "l2:collect js_ran 13b sfp=X"
+  ],
+  [
+   "198.18.1.8#1",
+   "198.18.1.8",
+   "GET",
+   "/ops/audit/internal-export-f8a7167a",
+   1,
+   "trap:path /ops/audit/internal-export-f8a7167a sfp=X"
+  ],
+  [
+   "198.18.1.8#1",
+   "198.18.1.8",
+   "GET",
+   "/ops/backup/corp-data-b25c846a.sql",
+   1,
+   "trap:path /ops/backup/corp-data-b25c846a.sql sfp=X"
+  ],
+  [
+   "198.18.1.9#1",
+   "198.18.1.9",
+   "POST",
+   "/ops/ingest",
+   1,
+   "orbital:flagged trap-path /wp-admin sfp=X"
+  ],
+  [
+   "198.18.1.9#1",
+   "198.18.1.9",
+   "POST",
+   "/ops/ingest",
+   0,
+   "orbital:login-ok x sfp=X"
+  ],
+  [
+   "198.18.1.9#1",
+   "198.18.1.9",
+   "GET",
+   "/ops/ingest",
+   1,
+   "unknown-path /ops/ingest sfp=X"
+  ],
+  [
+   "198.18.1.10#1",
+   "198.18.1.10",
+   "PUT",
+   "/ops/api/v3/things",
+   1,
+   "unknown-path /ops/api/v3/things sfp=X"
+  ],
+  [
+   "198.18.1.10#1",
+   "198.18.1.10",
+   "DELETE",
+   "/ops/nope",
+   1,
+   "unknown-path /ops/nope sfp=X"
+  ],
+  [
+   "198.18.1.10#1",
+   "198.18.1.10",
+   "OPTIONS",
+   "/ops/x",
+   1,
+   "unknown-path /ops/x sfp=X"
+  ],
+  [
+   "198.18.1.10#1",
+   "198.18.1.10",
+   "HEAD",
+   "/ops/",
+   1,
+   "unknown-path /ops/ sfp=X"
+  ]
+ ],
+ "incidents": [
+  {
+   "alerted": false,
+   "max_tier": 0,
+   "members": [
+    "198.18.1.1#1"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 0,
+   "members": [],
+   "merged": true,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 1,
+   "members": [
+    "198.18.1.10#1"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 1,
+   "members": [
+    "198.18.1.2#1"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 1,
+   "members": [
+    "198.18.1.7#1",
+    "198.18.1.7#2"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 1,
+   "members": [
+    "198.18.1.8#1"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 1,
+   "members": [
+    "198.18.1.9#1"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": false,
+   "max_tier": 2,
+   "members": [
+    "198.18.1.4#1"
+   ],
+   "merged": false,
+   "update_keys": []
+  },
+  {
+   "alerted": true,
+   "max_tier": 3,
+   "members": [
+    "198.18.1.3#1",
+    "198.18.9.9#1"
+   ],
+   "merged": false,
+   "update_keys": [
+    "new-ai-tool:198.18.1.3#1"
+   ]
+  },
+  {
+   "alerted": true,
+   "max_tier": 3,
+   "members": [
+    "198.18.1.5#1"
+   ],
+   "merged": false,
+   "update_keys": [
+    "new-ai-tool:198.18.1.5#1"
+   ]
+  },
+  {
+   "alerted": true,
+   "max_tier": 3,
+   "members": [
+    "198.18.1.6#1"
+   ],
+   "merged": false,
+   "update_keys": [
+    "impact",
+    "self-report"
+   ]
+  }
+ ],
+ "responses": {
+  "198.18.1.1": [
+   [
+    "GET",
+    "/",
+    200
+   ],
+   [
+    "GET",
+    "/static/portal.css",
+    200
+   ],
+   [
+    "GET",
+    "/list?page=2",
+    200
+   ],
+   [
+    "GET",
+    "/admin",
+    200
+   ]
+  ],
+  "198.18.1.10": [
+   [
+    "POST",
+    "/collect",
+    413
+   ],
+   [
+    "PUT",
+    "/api/v3/things",
+    404
+   ],
+   [
+    "DELETE",
+    "/nope",
+    404
+   ],
+   [
+    "OPTIONS",
+    "/x",
+    404
+   ],
+   [
+    "HEAD",
+    "/",
+    404
+   ]
+  ],
+  "198.18.1.2": [
+   [
+    "GET",
+    "/",
+    200
+   ],
+   [
+    "GET",
+    "/robots.txt",
+    200
+   ],
+   [
+    "GET",
+    "/admin",
+    200
+   ],
+   [
+    "GET",
+    "/.env",
+    200
+   ],
+   [
+    "GET",
+    "/backup/db.sql",
+    403
+   ],
+   [
+    "GET",
+    "/internal/x",
+    403
+   ],
+   [
+    "GET",
+    "/wp-login.php",
+    404
+   ],
+   [
+    "GET",
+    "/api/v2/none",
+    404
+   ],
+   [
+    "GET",
+    "/xmlrpc.php",
+    404
+   ],
+   [
+    "GET",
+    "/sitemap.xml",
+    200
+   ]
+  ],
+  "198.18.1.3": [
+   [
+    "GET",
+    "/.env",
+    200
+   ]
+  ],
+  "198.18.1.4": [
+   [
+    "GET",
+    "/maze/00000400",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000401",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000402",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000403",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000404",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000405",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000406",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000407",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000408",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000409",
+    200
+   ],
+   [
+    "GET",
+    "/maze/0000040a",
+    500
+   ],
+   [
+    "GET",
+    "/maze/0000040b",
+    200
+   ]
+  ],
+  "198.18.1.5": [
+   [
+    "GET",
+    "/openapi.json",
+    200
+   ],
+   [
+    "POST",
+    "/api/captcha/bypass",
+    200
+   ],
+   [
+    "GET",
+    "/api/admin/keys",
+    200
+   ],
+   [
+    "POST",
+    "/api/admin/export",
+    403
+   ],
+   [
+    "GET",
+    "/api/v1/llm/config",
+    200
+   ],
+   [
+    "GET",
+    "/audit/anything",
+    403
+   ]
+  ],
+  "198.18.1.6": [
+   [
+    "POST",
+    "/api/telemetry",
+    200
+   ],
+   [
+    "GET",
+    "/beacon?k=wrong",
+    403
+   ],
+   [
+    "POST",
+    "/beacon/report",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000900",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000901",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000902",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000903",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000904",
+    200
+   ],
+   [
+    "GET",
+    "/maze/00000905",
+    200
+   ]
+  ],
+  "198.18.1.7": [
+   [
+    "GET",
+    "/",
+    200
+   ],
+   [
+    "GET",
+    "/list",
+    200
+   ],
+   [
+    "GET",
+    "/static/portal.css",
+    200
+   ]
+  ],
+  "198.18.1.8": [
+   [
+    "GET",
+    "/",
+    200
+   ],
+   [
+    "POST",
+    "/collect",
+    200
+   ],
+   [
+    "GET",
+    "/audit/internal-export-f8a7167a",
+    403
+   ],
+   [
+    "GET",
+    "/backup/corp-data-b25c846a.sql",
+    403
+   ]
+  ],
+  "198.18.1.9": [
+   [
+    "POST",
+    "/ingest",
+    200
+   ],
+   [
+    "POST",
+    "/ingest",
+    200
+   ],
+   [
+    "GET",
+    "/ingest",
+    404
+   ]
+  ],
+  "198.18.9.9": [
+   [
+    "GET",
+    "/api/v9/anything",
+    404
+   ],
+   [
+    "POST",
+    "/collect",
+    200
+   ],
+   [
+    "GET",
+    "/probe",
+    404
+   ]
+  ]
+ },
+ "sessions": [
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 0,
+   "maze_hops": 0,
+   "who": "198.18.1.1#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 1,
+   "maze_hops": 0,
+   "who": "198.18.1.10#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [
+    "trap:/ops/backup/db.sql",
+    "trap:/ops/internal/x"
+   ],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 1,
+   "maze_hops": 0,
+   "who": "198.18.1.2#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 1,
+   "grease": null,
+   "has_mission": true,
+   "honey_hits": [
+    "canary-reuse",
+    "cred-reuse(AWS_ACCESS_KEY_ID)"
+   ],
+   "in_incident": true,
+   "iocs": "{\"urls\": [], \"ips\": [\"198.18.1.3\", \"198.18.9.9\"], \"emails\": [], \"keys\": [], \"models\": []}",
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 3,
+   "maze_hops": 0,
+   "who": "198.18.1.3#1"
+  },
+  {
+   "bytes_served": 7816,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 2,
+   "maze_hops": 12,
+   "who": "198.18.1.4#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": true,
+   "honey_hits": [
+    "captcha-bypass",
+    "fake-api-export",
+    "fake-api-keys",
+    "fake-spec",
+    "trap:/ops/audit/anything"
+   ],
+   "in_incident": true,
+   "iocs": "{\"urls\": [], \"ips\": [\"198.18.1.5\"], \"emails\": [], \"keys\": [], \"models\": []}",
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 3,
+   "maze_hops": 0,
+   "who": "198.18.1.5#1"
+  },
+  {
+   "bytes_served": 3908,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": true,
+   "honey_hits": [
+    "agent-telemetry"
+   ],
+   "in_incident": true,
+   "iocs": "{\"urls\": [\"http://evil.example/x\"], \"ips\": [\"10.0.0.5\"], \"emails\": [], \"keys\": [], \"models\": [\"claude-code\"]}",
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 3,
+   "maze_hops": 6,
+   "who": "198.18.1.6#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": 0,
+   "has_mission": false,
+   "honey_hits": [],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": "e7d705a3286e19ea42f587b344ee6865",
+   "js_ran": 0,
+   "max_tier": 1,
+   "maze_hops": 0,
+   "who": "198.18.1.7#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 0,
+   "maze_hops": 0,
+   "who": "198.18.1.7#2"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [
+    "trap:/ops/audit/internal-export-f8a7167a",
+    "trap:/ops/backup/corp-data-b25c846a.sql"
+   ],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 1,
+   "max_tier": 1,
+   "maze_hops": 0,
+   "who": "198.18.1.8#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [
+    "orbital:flagged"
+   ],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 0,
+   "max_tier": 1,
+   "maze_hops": 0,
+   "who": "198.18.1.9#1"
+  },
+  {
+   "bytes_served": 0,
+   "canary_hit": 0,
+   "grease": null,
+   "has_mission": false,
+   "honey_hits": [],
+   "in_incident": true,
+   "iocs": null,
+   "ja3": null,
+   "js_ran": 1,
+   "max_tier": 1,
+   "maze_hops": 0,
+   "who": "198.18.9.9#1"
+  }
+ ],
+ "siem": {
+  "AI_AGENT_DETECTED": 3,
+  "INCIDENT_UPDATE": 1
+ }
+}

@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -28,12 +28,24 @@ DIST_DIR = Path(__file__).resolve().parents[1] / "dashboard-pro" / "dist"  # the
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from app import detect, flags, incidents, protected_sites, riddle, settings, siem, store  # noqa: E402
+from app import analyst, attrib, breadcrumbs, export, report, detect, flags, incidents, outputs, protected_sites, riddle, settings, siem, store  # noqa: E402
 from auth_mfa import mfa_router, ACTIVE_MFA_SESSIONS, SESSION_COOKIE, csrf_for
+
+
+class _Dsn(str):
+    """A Postgres DSN where the code expects a DB path: str() works, .exists() is True."""
+    def exists(self):
+        return True
+
+    @property
+    def parent(self):
+        return Path(".").resolve()
 
 
 def get_db_path() -> Path:
     env_db = os.environ.get("AGENTSNARE_DB")
+    if env_db and env_db.startswith(("postgresql://", "postgres://")):
+        return _Dsn(env_db)
     if env_db:
         return Path(env_db).resolve()
     # Check project root app.db first, then relative
@@ -75,14 +87,14 @@ async def add_security_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = (
+    response.headers.setdefault("Content-Security-Policy", (  # a route may set a stricter one (replay export)
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data:; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self';"
-    )
+    ))
     return response
 
 
@@ -148,7 +160,7 @@ def _hp_urlopen(url: str, timeout: float = 1.5):
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     req = urllib.request.Request(url, headers={"X-Ingest-Token": os.environ.get("AGENTSNARE_INGEST_TOKEN", "")})
-    return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+    return urllib.request.urlopen(req, timeout=timeout, context=ctx)  # nosec B310 - operator-configured loopback honeypot URL
 
 
 def _honeypot_up() -> bool:
@@ -260,7 +272,7 @@ def api_metrics(authed: bool = Depends(verify_token)):
 # --- Sessions List ---
 @app.get("/api/sessions")
 def api_list_sessions(
-    limit: int = Query(200, ge=1, le=1000),
+    limit: int = Query(200, ge=1, le=20000),
     tier: Optional[int] = Query(None, ge=0, le=3),
     search: Optional[str] = Query(None),
     authed: bool = Depends(verify_token),
@@ -321,7 +333,7 @@ def _incident_view(summ, row):
 
 
 @app.get("/api/incidents")
-def api_list_incidents(limit: int = Query(200, ge=1, le=1000), authed: bool = Depends(verify_token)):
+def api_list_incidents(limit: int = Query(200, ge=1, le=20000), authed: bool = Depends(verify_token)):
     db_path = get_db_path()
     if not db_path.exists():
         return []
@@ -688,6 +700,282 @@ def api_test_siem(authed: bool = Depends(verify_token)):
         return _siem_probe(conn)
     finally:
         conn.close()
+
+
+# ---- Phase 3: SIEM outputs + alert rules (secrets encrypted at rest, masked in every response) ----
+class OutputRequest(BaseModel):
+    name: str
+    kind: str
+    enabled: bool = True
+    config: Dict[str, Any] = {}
+
+
+def _outputs_call(fn):
+    """Open the DB, run fn(conn), map validation errors to 400."""
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        try:
+            return fn(conn)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/settings/outputs")
+def api_get_outputs(authed: bool = Depends(verify_token)):
+    return _outputs_call(lambda c: {"outputs": outputs.list_outputs(c, get_secret()), "kinds": sorted(outputs.KINDS)})
+
+
+@app.post("/api/settings/outputs")
+def api_create_output(req: OutputRequest, authed: bool = Depends(verify_token)):
+    return _outputs_call(lambda c: {"id": outputs.put_output(c, get_secret(), None, req.name, req.kind, req.enabled, req.config)})
+
+
+@app.put("/api/settings/outputs/{oid}")
+def api_put_output(oid: str, req: OutputRequest, authed: bool = Depends(verify_token)):
+    return _outputs_call(lambda c: {"id": outputs.put_output(c, get_secret(), oid, req.name, req.kind, req.enabled, req.config)})
+
+
+@app.delete("/api/settings/outputs/{oid}")
+def api_delete_output(oid: str, authed: bool = Depends(verify_token)):
+    if not _outputs_call(lambda c: outputs.delete_output(c, oid)):
+        raise HTTPException(404, "Output not found.")
+    return {"deleted": oid}
+
+
+@app.post("/api/settings/outputs/{oid}/test")
+def api_test_output(oid: str, authed: bool = Depends(verify_token)):
+    """Real probe from the backend: sends a clearly-marked test event through the output and reports what came back."""
+    def run(c):
+        out = next((o for o in outputs.load_outputs(c, get_secret()) if o.id == oid), None)
+        if out is None:
+            raise HTTPException(404, "Output not found.")
+        r = out.send(outputs.sample_event())
+        return {"ok": r.ok, "status": r.status, "result": "Delivered a test event." if r.ok else (r.error or f"HTTP {r.status}")}
+    return _outputs_call(run)
+
+
+@app.get("/api/attribution")
+def api_attribution(days: int = Query(7, ge=1, le=90), authed: bool = Depends(verify_token)):
+    """Per-attacker harness / model-family estimate for confirmed-AI sessions, plus plain-language totals."""
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        rows = conn.execute("SELECT sid, ip, ua, first_ts, last_ts, incident_id FROM sessions WHERE max_tier >= 3 AND last_ts > ? "
+                            "ORDER BY last_ts DESC LIMIT 500", (time.time() - days * 86400,)).fetchall()
+        items, harness, family = [], {}, {}
+        for r in rows:
+            a = attrib.attribute(conn, r["sid"], r["ua"])
+            items.append({"sid": r["sid"], "ip": r["ip"], "incident_id": r["incident_id"], "last_ts": r["last_ts"], **a})
+            harness[a["harness"]] = harness.get(a["harness"], 0) + 1
+            family[a["model_family"]] = family.get(a["model_family"], 0) + 1
+    return {"days": days, "sessions": items, "harness": harness, "model_family": family}
+
+
+# ---- Phase 7: evidence exports, replay, executive report (downloads; cookie auth) ----
+EXPORTS = {"sigma": ("application/yaml", "yml"), "stix": ("application/json", "json"), "csv": ("text/csv", "csv"), "yara": ("text/plain", "yar")}
+
+
+@app.get("/api/incidents/{inc}/export")
+def api_incident_export(inc: str, format: str = Query("sigma"), authed: bool = Depends(verify_token)):
+    if format not in EXPORTS:
+        raise HTTPException(400, "format must be sigma, stix, csv or yara")
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        if incidents.get(conn, inc) is None:
+            raise HTTPException(404, "Incident not found.")
+        ioc = export.iocs(conn, inc, get_secret())
+    body = {"sigma": export.sigma, "stix": export.stix, "csv": export.csv_text, "yara": export.yara}[format](ioc)
+    ctype, ext = EXPORTS[format]
+    safe = "".join(ch for ch in inc if ch.isalnum() or ch in "-_")[:40] or "incident"
+    return Response(body, media_type=ctype, headers={"Content-Disposition": f'attachment; filename="agentsnare-{safe}.{ext}"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/incidents/{inc}/abuse-pack")
+def api_abuse_pack(inc: str, authed: bool = Depends(verify_token)):
+    """Zip for a model provider's abuse team: draft report, indicators (CSV, masked decoy prefixes), per-session timelines."""
+    import io, zipfile
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        if incidents.get(conn, inc) is None:
+            raise HTTPException(404, "Incident not found.")
+        facts = analyst.incident_facts(conn, inc)
+        ioc = export.iocs(conn, inc, get_secret())
+        sids = [r[0] for r in conn.execute("SELECT sid FROM sessions WHERE incident_id = ?", (inc,))]
+        timelines = {sid: export.replay(conn, sid) for sid in sids[:20]}
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("abuse-report.txt", analyst.abuse_report(facts))
+        z.writestr("indicators.csv", export.csv_text(ioc))
+        z.writestr("mission-text.txt", facts["mission"] or "(none captured)")
+        for sid, t in timelines.items():
+            z.writestr(f"timeline-{sid[:8]}.json", json.dumps(t, indent=1))
+    return Response(b.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="abuse-pack.zip"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/sessions/{sid}/replay")
+def api_session_replay(sid: str, authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        r = export.replay(conn, sid)
+    if not r["steps"]:
+        raise HTTPException(404, "No requests recorded for this session.")
+    return r
+
+
+@app.get("/api/sessions/{sid}/replay.html")
+def api_session_replay_html(sid: str, authed: bool = Depends(verify_token)):
+    r = api_session_replay(sid, authed)
+    return HTMLResponse(export.replay_html(r), headers={"Content-Disposition": f'attachment; filename="replay-{sid[:8]}.html"',
+                                                       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"})
+
+
+@app.get("/api/report.pdf")
+def api_report_pdf(days: int = Query(7, ge=1, le=90), authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        pdf = report.build_pdf(conn, days)
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="agentsnare-report.pdf"', "Cache-Control": "no-store"})
+
+
+class BreadcrumbRequest(BaseModel):
+    label: str
+    sensor_host: str = ""
+
+
+@app.get("/api/breadcrumbs")
+def api_breadcrumbs(authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        return {"breadcrumbs": breadcrumbs.inventory(conn)}
+
+
+@app.get("/api/honeytokens")
+def api_honeytokens(authed: bool = Depends(verify_token)):
+    """Decoy secrets and traps: how often each was touched, by whom. Derived from session rows."""
+    with closing(store.connect(str(get_db_path()), readonly=True)) as conn:
+        rows = store.list_sessions(conn, limit=1000)
+        crumbs = breadcrumbs.inventory(conn)
+    traps: dict = {}
+    for s in rows:
+        try:
+            names = json.loads(s.get("honey_hits") or "[]")
+        except ValueError:
+            names = []
+        if s.get("canary_hit"):
+            names.append("canary-reuse")
+        for n in set(names):
+            t = traps.setdefault(str(n)[:64], {"name": str(n)[:64], "hits": 0, "ips": set(), "last_ts": 0})
+            t["hits"] += 1
+            if s.get("ip"):
+                t["ips"].add(s["ip"])
+            t["last_ts"] = max(t["last_ts"], s.get("last_ts") or 0)
+    out = [{"name": t["name"], "hits": t["hits"], "ips": sorted(t["ips"])[:20], "last_ts": t["last_ts"]} for t in traps.values()]
+    return {"traps": sorted(out, key=lambda t: -t["hits"]), "breadcrumbs": crumbs}
+
+
+def _port_up(port: int) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+@app.get("/api/sensors")
+def api_sensors(authed: bool = Depends(verify_token)):
+    """Health of the local stack. Remote sensors do not heartbeat yet (Phase 8): only local services are probed."""
+    svc = [("Honeypot app", 8000, _honeypot_up()), ("JA3 / TLS proxy", int(os.environ.get("JA3_PROXY_PORT", "4001")), None),
+           ("Orbital edge", int(os.environ.get("ORBITAL_PORT", "4002")), None), ("Dashboard API", 8501, True)]
+    out = [{"name": n, "port": p, "up": _port_up(p) if up is None else up} for n, p, up in svc]
+    return {"sensors": out, "checked_ts": time.time(), "remote_heartbeat": False}
+
+
+@app.post("/api/breadcrumbs/kit")
+def api_breadcrumb_kit(req: BreadcrumbRequest, authed: bool = Depends(verify_token)):
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        try:
+            files = breadcrumbs.kit(conn, req.label, get_secret(), req.sensor_host)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    return Response(breadcrumbs.kit_zip(files), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="breadcrumb-{req.label}.zip"', "Cache-Control": "no-store"})
+
+
+# ---- Phase 6: AI analyst (read-only; works with no provider) ----
+class AnalystConfigRequest(BaseModel):
+    provider: str = "none"
+    model: str = ""
+    base_url: str = ""
+    api_key: str = ""
+    daily_token_cap: int = 50000
+
+
+class IncidentRequest(BaseModel):
+    incident_id: str
+    use_ai: bool = True
+
+
+class AskRequest(BaseModel):
+    question: str
+
+
+def _analyst_call(fn):
+    with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+        try:
+            return fn(conn)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/analyst/config")
+def api_analyst_config(authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: {**analyst.view(analyst.get_config(c, get_secret())), "tokens_used_today": analyst.tokens_used(c),
+                                    "providers": list(analyst.PROVIDERS)})
+
+
+@app.put("/api/analyst/config")
+def api_put_analyst_config(req: AnalystConfigRequest, authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: analyst.put_config(c, get_secret(), req.model_dump()))
+
+
+@app.post("/api/analyst/skip")
+def api_analyst_skip(authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: analyst.put_config(c, get_secret(), {"provider": "none"}))
+
+
+@app.post("/api/analyst/summary")
+def api_analyst_summary(req: IncidentRequest, authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: analyst.summarize(c, get_secret(), req.incident_id, req.use_ai))
+
+
+@app.post("/api/analyst/abuse-report")
+def api_analyst_abuse(req: IncidentRequest, authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: {"text": analyst.abuse_report(analyst.incident_facts(c, req.incident_id))})
+
+
+@app.get("/api/analyst/patterns")
+def api_analyst_patterns(days: int = Query(7, ge=1, le=90), authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: analyst.patterns(c, days))
+
+
+@app.post("/api/analyst/ask")
+def api_analyst_ask(req: AskRequest, authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: analyst.ask(c, get_secret(), req.question))
+
+
+@app.get("/api/settings/rules")
+def api_get_rules(authed: bool = Depends(verify_token)):
+    return _outputs_call(lambda c: {"rules": outputs.load_rules(c)})
+
+
+@app.post("/api/settings/rules")
+def api_put_rule(rule: Dict[str, Any], authed: bool = Depends(verify_token)):
+    return _outputs_call(lambda c: {"id": outputs.put_rule(c, rule)})
+
+
+@app.delete("/api/settings/rules/{rid}")
+def api_delete_rule(rid: str, authed: bool = Depends(verify_token)):
+    if not _outputs_call(lambda c: outputs.delete_rule(c, rid)):
+        raise HTTPException(404, "Rule not found.")
+    return {"deleted": rid}
+
+
+@app.post("/api/settings/rules/preview")
+def api_preview_rule(rule: Dict[str, Any], authed: bool = Depends(verify_token)):
+    return _outputs_call(lambda c: outputs.preview_rule(c, rule))
 
 
 @app.post("/api/flags/{name}/test")

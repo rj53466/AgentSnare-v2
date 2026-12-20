@@ -54,9 +54,9 @@ threading.Thread(target=srv2.serve_forever, daemon=True).start()
 got.clear(); code[0] = 200
 os.environ.update(AGENTSNARE_PREFIX="/ops", AGENTSNARE_TARPIT_S="0", AGENTSNARE_JITTER_S="0",
                   AGENTSNARE_SIEM_LOG=os.path.join(tmp, "s.log"))
-from app import main as hp
-conn = hp.store.connect(os.environ["AGENTSNARE_DB"])
-hp.settings.put_siem(conn, hp.Config().secret, f"http://127.0.0.1:{srv2.server_port}/x", "json", True, "Bearer Z")
+from app import main as hp, settings, store
+conn = store.connect(os.environ["AGENTSNARE_DB"])
+settings.put_siem(conn, hp.Config().secret, f"http://127.0.0.1:{srv2.server_port}/x", "json", True, "Bearer Z")
 h = TestClient(hp.app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "198.18.9.9"})
 h.get("/ops/api/captcha/bypass?token=BYPASS-7702")
 for i in range(9):

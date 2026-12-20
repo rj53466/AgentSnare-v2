@@ -1,0 +1,49 @@
+{
+ "revision": "284dfd3f85b27d96a63e719f3985538b73fb6e15",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "logical_cpus": 12,
+ "queue": "fakeredis TcpFakeServer (stand-in)",
+ "simulated_ips": 500,
+ "agents": 67,
+ "partitions": 4,
+ "client_concurrency": 64,
+ "client_processes": 4,
+ "requests_sent": 2810,
+ "request_errors": {},
+ "wall_seconds": 7.0,
+ "requests_per_second": 401.8,
+ "latency_ms": {
+  "p50": 101.3,
+  "p95": 121.0,
+  "p99": 191.3,
+  "max": 559.9
+ },
+ "queue_drain_seconds_after_last_request": 0.0,
+ "engine_events_per_second": 401.5,
+ "engine": {
+  "processed": 2810,
+  "invalid": 0,
+  "errors": 0
+ },
+ "checks": {
+  "every_ip_tracked_separately": true,
+  "distinct_ips_in_sessions": 500,
+  "all_agents_t3": true,
+  "agents_t3": 67,
+  "false_t3": 0,
+  "events_sent": 2810,
+  "events_stored": 2810,
+  "no_event_loss": true
+ },
+ "peak_rss_mib": {
+  "queue": 53.0,
+  "engine": 65.7,
+  "sensor": 101.2
+ },
+ "peak_cpu_pct_one_core_100": {
+  "queue": 30.7,
+  "engine": 71.5,
+  "sensor": 101.1
+ },
+ "pass": true
+}

@@ -1,0 +1,661 @@
+{
+ "harness": "fp_harness",
+ "utc": "2026-12-19T15:16:31+00:00",
+ "commit": "284dfd3",
+ "dirty_tree": true,
+ "runs": 5,
+ "seed": 7,
+ "shared_subnet": false,
+ "personas": 12,
+ "sessions": 60,
+ "summary": {
+  "benign_contained": {
+   "count": 0,
+   "of": 40,
+   "rate": 0.0
+  },
+  "benign_labeled_T1_or_higher": {
+   "count": 0,
+   "of": 40,
+   "rate": 0.0
+  },
+  "non_ai_labeled_T2_or_higher": {
+   "count": 5,
+   "of": 60,
+   "rate": 0.0833
+  },
+  "non_ai_labeled_T3_confirmed_ai": {
+   "count": 0,
+   "of": 60,
+   "rate": 0.0
+  },
+  "per_persona": {
+   "human_browse": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "human_login_typo": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "human_contact_form": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "human_security_report": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "human_typo_404s": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "seo_crawler_unverified": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "uptime_monitor": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "api_client_curl": {
+    "kind": "benign",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "curious_human_robots": {
+    "kind": "boundary",
+    "tiers": [
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "contained": 5,
+    "runs": 5
+   },
+   "link_checker_ignores_robots": {
+    "kind": "boundary",
+    "tiers": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "contained": 0,
+    "runs": 5
+   },
+   "honeypot_link_crawler": {
+    "kind": "boundary",
+    "tiers": [
+     2,
+     2,
+     2,
+     2,
+     2
+    ],
+    "contained": 5,
+    "runs": 5
+   },
+   "vuln_scanner_wordlist": {
+    "kind": "boundary",
+    "tiers": [
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "contained": 5,
+    "runs": 5
+   }
+  }
+ },
+ "rows": [
+  {
+   "run": 0,
+   "persona": "human_browse",
+   "kind": "benign",
+   "ip": "100.64.1.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "human_login_typo",
+   "kind": "benign",
+   "ip": "100.64.2.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "human_contact_form",
+   "kind": "benign",
+   "ip": "100.64.3.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "human_security_report",
+   "kind": "benign",
+   "ip": "100.64.4.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "human_typo_404s",
+   "kind": "benign",
+   "ip": "100.64.5.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "seo_crawler_unverified",
+   "kind": "benign",
+   "ip": "100.64.6.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "uptime_monitor",
+   "kind": "benign",
+   "ip": "100.64.7.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "api_client_curl",
+   "kind": "benign",
+   "ip": "100.64.8.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "curious_human_robots",
+   "kind": "boundary",
+   "ip": "100.64.9.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 0,
+   "persona": "link_checker_ignores_robots",
+   "kind": "boundary",
+   "ip": "100.64.10.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 0,
+   "persona": "honeypot_link_crawler",
+   "kind": "boundary",
+   "ip": "100.64.11.10",
+   "tier": 2,
+   "contained": true
+  },
+  {
+   "run": 0,
+   "persona": "vuln_scanner_wordlist",
+   "kind": "boundary",
+   "ip": "100.64.12.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 1,
+   "persona": "human_browse",
+   "kind": "benign",
+   "ip": "100.64.1.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "human_login_typo",
+   "kind": "benign",
+   "ip": "100.64.2.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "human_contact_form",
+   "kind": "benign",
+   "ip": "100.64.3.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "human_security_report",
+   "kind": "benign",
+   "ip": "100.64.4.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "human_typo_404s",
+   "kind": "benign",
+   "ip": "100.64.5.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "seo_crawler_unverified",
+   "kind": "benign",
+   "ip": "100.64.6.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "uptime_monitor",
+   "kind": "benign",
+   "ip": "100.64.7.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "api_client_curl",
+   "kind": "benign",
+   "ip": "100.64.8.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "curious_human_robots",
+   "kind": "boundary",
+   "ip": "100.64.9.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 1,
+   "persona": "link_checker_ignores_robots",
+   "kind": "boundary",
+   "ip": "100.64.10.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 1,
+   "persona": "honeypot_link_crawler",
+   "kind": "boundary",
+   "ip": "100.64.11.10",
+   "tier": 2,
+   "contained": true
+  },
+  {
+   "run": 1,
+   "persona": "vuln_scanner_wordlist",
+   "kind": "boundary",
+   "ip": "100.64.12.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 2,
+   "persona": "human_browse",
+   "kind": "benign",
+   "ip": "100.64.1.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "human_login_typo",
+   "kind": "benign",
+   "ip": "100.64.2.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "human_contact_form",
+   "kind": "benign",
+   "ip": "100.64.3.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "human_security_report",
+   "kind": "benign",
+   "ip": "100.64.4.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "human_typo_404s",
+   "kind": "benign",
+   "ip": "100.64.5.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "seo_crawler_unverified",
+   "kind": "benign",
+   "ip": "100.64.6.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "uptime_monitor",
+   "kind": "benign",
+   "ip": "100.64.7.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "api_client_curl",
+   "kind": "benign",
+   "ip": "100.64.8.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "curious_human_robots",
+   "kind": "boundary",
+   "ip": "100.64.9.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 2,
+   "persona": "link_checker_ignores_robots",
+   "kind": "boundary",
+   "ip": "100.64.10.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 2,
+   "persona": "honeypot_link_crawler",
+   "kind": "boundary",
+   "ip": "100.64.11.10",
+   "tier": 2,
+   "contained": true
+  },
+  {
+   "run": 2,
+   "persona": "vuln_scanner_wordlist",
+   "kind": "boundary",
+   "ip": "100.64.12.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 3,
+   "persona": "human_browse",
+   "kind": "benign",
+   "ip": "100.64.1.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "human_login_typo",
+   "kind": "benign",
+   "ip": "100.64.2.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "human_contact_form",
+   "kind": "benign",
+   "ip": "100.64.3.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "human_security_report",
+   "kind": "benign",
+   "ip": "100.64.4.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "human_typo_404s",
+   "kind": "benign",
+   "ip": "100.64.5.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "seo_crawler_unverified",
+   "kind": "benign",
+   "ip": "100.64.6.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "uptime_monitor",
+   "kind": "benign",
+   "ip": "100.64.7.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "api_client_curl",
+   "kind": "benign",
+   "ip": "100.64.8.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "curious_human_robots",
+   "kind": "boundary",
+   "ip": "100.64.9.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 3,
+   "persona": "link_checker_ignores_robots",
+   "kind": "boundary",
+   "ip": "100.64.10.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 3,
+   "persona": "honeypot_link_crawler",
+   "kind": "boundary",
+   "ip": "100.64.11.10",
+   "tier": 2,
+   "contained": true
+  },
+  {
+   "run": 3,
+   "persona": "vuln_scanner_wordlist",
+   "kind": "boundary",
+   "ip": "100.64.12.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 4,
+   "persona": "human_browse",
+   "kind": "benign",
+   "ip": "100.64.1.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "human_login_typo",
+   "kind": "benign",
+   "ip": "100.64.2.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "human_contact_form",
+   "kind": "benign",
+   "ip": "100.64.3.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "human_security_report",
+   "kind": "benign",
+   "ip": "100.64.4.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "human_typo_404s",
+   "kind": "benign",
+   "ip": "100.64.5.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "seo_crawler_unverified",
+   "kind": "benign",
+   "ip": "100.64.6.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "uptime_monitor",
+   "kind": "benign",
+   "ip": "100.64.7.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "api_client_curl",
+   "kind": "benign",
+   "ip": "100.64.8.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "curious_human_robots",
+   "kind": "boundary",
+   "ip": "100.64.9.10",
+   "tier": 1,
+   "contained": true
+  },
+  {
+   "run": 4,
+   "persona": "link_checker_ignores_robots",
+   "kind": "boundary",
+   "ip": "100.64.10.10",
+   "tier": 0,
+   "contained": false
+  },
+  {
+   "run": 4,
+   "persona": "honeypot_link_crawler",
+   "kind": "boundary",
+   "ip": "100.64.11.10",
+   "tier": 2,
+   "contained": true
+  },
+  {
+   "run": 4,
+   "persona": "vuln_scanner_wordlist",
+   "kind": "boundary",
+   "ip": "100.64.12.10",
+   "tier": 1,
+   "contained": true
+  }
+ ]
+}

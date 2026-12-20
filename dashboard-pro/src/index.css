@@ -2,49 +2,48 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Design tokens. Navy-to-teal brand; severity colours are reserved for status and never decorative.
+   Light-mode severity/text shades are darkened so each reaches WCAG AA (4.5:1) on white and on its own 15% tint. */
+@theme {
+  --color-accent: #0E7490;
+  --color-accent-hover: #0C6078;
+  --color-accent-text: #0B6178;
+  --color-crit: #B3252A;
+  --color-warn: #7A4E00;
+  --color-ok: #146B40;
+  --color-info: #1944B8;
+  --color-muted: #5B6577;
+  /* solid fills carry white text in both themes */
+  --color-crit-solid: #C62A2F;
+  --color-warn-solid: #8A5A00;
+  --color-ok-solid: #17794A;
+  --color-info-solid: #1D4ED8;
+}
+
 @layer base {
   :root {
-    /* Purple Admin Primary Colors */
-    --purple-primary: #A05AFF;
-    --teal-primary: #1BCFB4;
-
-    /* Supporting Accent Colors */
-    --cyan-support: #4BCBEB;
-    --coral-support: #FE9496;
-    --softpurple-support: #9E58FF;
-
-    /* Canvas and Panel Neutrals (Light Mode) */
-    --bg-page: #f2edf3;
+    --bg-page: #EEF2F6;
     --bg-card: #ffffff;
-    --bg-sidebar: #ffffff;
-    --bg-navbar: #ffffff;
-    --border-color: #ebedf2;
-    --border-light: rgba(0, 0, 0, 0.06);
-
-    /* Typography */
-    --text-heading: #343a40;
-    --text-body: #556270;
-    --text-muted: #9c9fa6;
-
-    /* Threat Alert Colors */
-    --t3-color: #FE9496;
-    --t2-color: #9E58FF;
-    --t1-color: #4BCBEB;
-    --t0-color: #1BCFB4;
+    --border-color: #D9E0E8;
+    --text-heading: #0B1426;
+    --text-body: #3B4757;
+    --text-muted: #5B6577;
+    --brand-gradient: linear-gradient(90deg, #0B1426 0%, #0E7490 60%, #0FB5AE 100%);
   }
 
   .dark {
-    /* Deep Luxury Cyber-Navy Obsidian Palette */
-    --bg-page: #0b0f19;
-    --bg-card: #151b2c;
-    --bg-sidebar: #111524;
-    --bg-navbar: #111524;
-    --border-color: #1f273b;
-    --border-light: rgba(255, 255, 255, 0.08);
-
-    --text-heading: #f8fafc;
-    --text-body: #cbd5e1;
-    --text-muted: #8b949e;
+    --color-accent-text: #5EEAD4;
+    --color-crit: #FF8A8E;
+    --color-warn: #F5B84A;
+    --color-ok: #4ADE9B;
+    --color-info: #7DB2FF;
+    --color-muted: #9AA9BD;
+    --bg-page: #08101F;
+    --bg-card: #0F1B30;
+    --border-color: #1E3350;
+    --text-heading: #F1F5F9;
+    --text-body: #CBD5E1;
+    --text-muted: #9AA9BD;
   }
 
   body {
@@ -124,11 +123,11 @@
 }
 .hover-lift:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(160, 90, 255, 0.15);
+  box-shadow: 0 8px 24px rgba(14, 116, 144, 0.18);
 }
 
 .dark .hover-lift:hover {
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 15px rgba(160, 90, 255, 0.2);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 15px rgba(14, 116, 144, 0.3);
 }
 
 /* Soft card shadow */
@@ -139,54 +138,15 @@
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
 }
 
-/* Badges styled with the Purple Palette */
-.badge-t3 {
-  background: rgba(254, 148, 150, 0.15);
-  color: #FE9496;
-  border: 1px solid rgba(254, 148, 150, 0.3);
-}
-.dark .badge-t3 {
-  background: rgba(254, 148, 150, 0.22);
-  color: #ff9da0;
-  border: 1px solid rgba(254, 148, 150, 0.45);
-}
-
-.badge-t2 {
-  background: rgba(158, 88, 255, 0.15);
-  color: #9E58FF;
-  border: 1px solid rgba(158, 88, 255, 0.3);
-}
-.dark .badge-t2 {
-  background: rgba(158, 88, 255, 0.22);
-  color: #ba84ff;
-  border: 1px solid rgba(158, 88, 255, 0.45);
-}
-
-.badge-t1 {
-  background: rgba(75, 203, 235, 0.15);
-  color: #4BCBEB;
-  border: 1px solid rgba(75, 203, 235, 0.3);
-}
-.dark .badge-t1 {
-  background: rgba(75, 203, 235, 0.22);
-  color: #63d9f7;
-  border: 1px solid rgba(75, 203, 235, 0.45);
-}
-
-.badge-t0 {
-  background: rgba(27, 207, 180, 0.15);
-  color: #1BCFB4;
-  border: 1px solid rgba(27, 207, 180, 0.3);
-}
-.dark .badge-t0 {
-  background: rgba(27, 207, 180, 0.22);
-  color: #3de8cd;
-  border: 1px solid rgba(27, 207, 180, 0.45);
-}
+/* Tier badges: severity tokens */
+.badge-t3 { background: color-mix(in srgb, var(--color-crit) 15%, transparent); color: var(--color-crit); border: 1px solid color-mix(in srgb, var(--color-crit) 40%, transparent); }
+.badge-t2 { background: color-mix(in srgb, var(--color-warn) 15%, transparent); color: var(--color-warn); border: 1px solid color-mix(in srgb, var(--color-warn) 40%, transparent); }
+.badge-t1 { background: color-mix(in srgb, var(--color-info) 15%, transparent); color: var(--color-info); border: 1px solid color-mix(in srgb, var(--color-info) 40%, transparent); }
+.badge-t0 { background: color-mix(in srgb, var(--color-ok) 15%, transparent); color: var(--color-ok); border: 1px solid color-mix(in srgb, var(--color-ok) 40%, transparent); }
 
 /* Custom Checkbox */
-.purple-checkbox {
-  accent-color: #A05AFF;
+.accent-checkbox {
+  accent-color: #0E7490;
 }
 
 /* Radar pulse animation */
@@ -209,3 +169,9 @@
 .animate-fade-in {
   animation: fadeIn 0.25s ease-out forwards;
 }
+
+/* Accessibility: visible keyboard focus everywhere, skip link, reduced motion */
+:focus-visible { outline: 2px solid var(--color-accent-text); outline-offset: 2px; border-radius: 4px; }
+.skip-link { position: absolute; left: -9999px; top: 0; z-index: 100; padding: 8px 12px; background: #0B1426; color: #fff; }
+.skip-link:focus { left: 8px; top: 8px; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

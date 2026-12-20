@@ -8,6 +8,25 @@ from app import flags
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Phase 3: SIEM outputs, alert rules, per-output delivery metrics (secrets inside outputs.config are Fernet-encrypted)
+CREATE TABLE IF NOT EXISTS outputs (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  config TEXT NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, body TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS output_metrics (output_id TEXT PRIMARY KEY, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+  retried INTEGER NOT NULL DEFAULT 0, dead_lettered INTEGER NOT NULL DEFAULT 0, last_error TEXT, last_success_ts REAL, last_attempt_ts REAL);
+-- Phase 5: passive attribution inputs captured once per session, the lab label (lab mode only), cached attribution
+CREATE TABLE IF NOT EXISTS session_features (sid TEXT PRIMARY KEY, header_order TEXT, accept_sig TEXT, label TEXT,
+  attribution TEXT, attributed_at REAL);
+-- Phase 7.5: endpoint breadcrumbs (fake creds planted on real machines; a hit says which machine they came from)
+CREATE TABLE IF NOT EXISTS breadcrumbs (token TEXT PRIMARY KEY, label TEXT NOT NULL, created REAL NOT NULL,
+  hits INTEGER NOT NULL DEFAULT 0, last_hit REAL);
+-- Phase 7.1: an attacker-uploaded file, identified only -- bytes are never written to disk or executed.
+CREATE TABLE IF NOT EXISTS dropped_files (
+  id INTEGER PRIMARY KEY, sid TEXT NOT NULL, ip TEXT, ts REAL NOT NULL,
+  filename TEXT, ext TEXT, sha256 TEXT NOT NULL, size INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS dropped_files_sid ON dropped_files(sid);
+-- which session each issued secret belongs to (replay detection shared across engine workers)
+CREATE TABLE IF NOT EXISTS secret_owners (core TEXT PRIMARY KEY, sid TEXT NOT NULL, kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS protected_sites (
   id TEXT PRIMARY KEY,
   url TEXT UNIQUE NOT NULL,
@@ -121,19 +140,20 @@ def effective_policy(conn, now=None, auto_ttl=AUTO_CONTAIN_TTL):
     def detections(where):
         # ponytail: scans the last hour of events per poll; fine at honeypot volume
         out = []
-        for r in conn.execute(f"SELECT events.ip, MAX(ts) AS last, GROUP_CONCAT(note) AS notes FROM events "
+        # `where` is a fixed internal literal at every call site, never user input
+        for r in conn.execute(f"SELECT events.ip, MAX(ts) AS last, GROUP_CONCAT(note) AS notes FROM events "  # nosec B608
                               f"LEFT JOIN sessions USING(sid) WHERE sessions.site_id IS NULL AND {where} AND ts > ? AND events.ip IS NOT NULL "
                               "GROUP BY events.ip", (now - auto_ttl,)):
             rel = by_action["release"].get(r["ip"])
             if rel and r["last"] <= rel["created"]:
                 continue  # released after this detection; only NEW evidence re-contains
             out.append({"ip": r["ip"], "last": r["last"], "expires": r["last"] + auto_ttl})
-            
+
             # Subnet auto-containment (opt-in flag)
             if subnets and '.' in r["ip"]:
                 subnet = ".".join(r["ip"].split(".")[:3]) + ".0/24"
                 out.append({"ip": subnet, "last": r["last"], "expires": r["last"] + auto_ttl})
-                
+
             # JA3 auto-containment (parse from notes with deduplication)
             if r["notes"]:
                 # only proxy-trusted "ja3=", never client-spoofable "untrusted_ja3=" (would let one
@@ -144,7 +164,7 @@ def effective_policy(conn, now=None, auto_ttl=AUTO_CONTAIN_TTL):
                     if ja3_val not in seen_ja3:
                         seen_ja3.add(ja3_val)
                         out.append({"ip": ja3_val, "last": r["last"], "expires": r["last"] + auto_ttl})
-                    
+
         return out
 
     t3 = detections("tier >= 3")
@@ -173,12 +193,19 @@ def effective_policy(conn, now=None, auto_ttl=AUTO_CONTAIN_TTL):
 
 
 def connect(path, readonly=False):
+    """SQLite file path, or postgresql://... DSN (app/pgconn.py)."""
+    if str(path).startswith(("postgresql://", "postgres://")):
+        from app import pgconn
+        return pgconn.connect(str(path), SCHEMA)
     if readonly:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
     else:
         # autocommit: every statement is its own atomic write
         conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         conn.execute("PRAGMA journal_mode=WAL")
+        # ponytail: WAL + synchronous=NORMAL can lose the last few commits on power loss (never corrupts); FULL fsyncs
+        # every statement. Engine batches events into one transaction anyway; revisit for a single-box SIEM-grade log.
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(SCHEMA)
         try:
             conn.execute("ALTER TABLE sessions ADD COLUMN fingerprint TEXT")
@@ -296,6 +323,17 @@ def get_honey_hits(conn, sid):
     return []
 
 
+def add_dropped_file(conn, sid, ip, ts, filename, ext, sha256, size):
+    conn.execute("INSERT INTO dropped_files (sid, ip, ts, filename, ext, sha256, size) VALUES (?,?,?,?,?,?,?)",
+                 (sid, ip, ts, filename, ext, sha256, size))
+
+
+def dropped_files_for_incident(conn, incident_id, limit=50):
+    return [dict(r) for r in conn.execute(
+        "SELECT df.* FROM dropped_files df JOIN sessions s ON s.sid = df.sid WHERE s.incident_id = ? "
+        "ORDER BY df.ts DESC LIMIT ?", (incident_id, limit))]
+
+
 def set_fingerprint(conn, sid, fp_json, js_ran=1):
     """Store client-side fingerprint and mark js_ran (L2)."""
     conn.execute("UPDATE sessions SET fingerprint = ?, js_ran = ? WHERE sid = ?", (fp_json, js_ran, sid))
@@ -306,6 +344,18 @@ def set_tls_fingerprint(conn, sid, ja3, grease):
     client-JS fingerprint above -- this one works against curl/agents that never run JS."""
     conn.execute("UPDATE sessions SET tls_ja3 = ?, tls_grease = ? WHERE sid = ?",
                  (ja3, int(bool(grease)), sid))
+
+
+def storage_ok(conn, db_path, siem_log_path, max_bytes):
+    """False once the local DB + SIEM log pass the cap (keep serving bait, stop logging). Postgres has its
+    own disk limits: always True there."""
+    if is_pg(conn):
+        return True
+    return total_storage_bytes(db_path, siem_log_path) < max_bytes
+
+
+def is_pg(conn):
+    return getattr(conn, "dialect", "sqlite") == "postgres"
 
 
 def total_storage_bytes(db_path, siem_log_path=None):
