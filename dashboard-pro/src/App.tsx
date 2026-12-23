@@ -6,7 +6,6 @@ import Drawer from './components/Drawer';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 
-const Sessions = lazy(() => import('./pages/Sessions'));
 const Traps = lazy(() => import('./pages/Traps'));
 const Quarantine = lazy(() => import('./pages/Quarantine'));
 const Ladder = lazy(() => import('./pages/Ladder'));
@@ -29,17 +28,17 @@ export default function App() {
   if (!authed && !sessionChecked) return null;
   if (!authed) return <Login {...c} />;
   return (
-    <div className={`${themeMode === 'dark' ? 'dark' : ''} min-h-screen flex flex-col antialiased bg-[#EEF2F6] dark:bg-[#08101F] text-[#3B4757] dark:text-[#CBD5E1]`}>
+    <div className={`${themeMode === 'dark' ? 'dark' : ''} h-screen overflow-hidden flex flex-col antialiased bg-[#EEF2F6] dark:bg-[#08101F] text-[#3B4757] dark:text-[#CBD5E1]`}>
       <a href="#main" className="skip-link">Skip to content</a>
       <Header {...c} />
-      <div className="flex flex-1 relative">
+      <div className="flex flex-1 min-h-0 relative">
         <Sidebar {...c} />
         {sidebarOpen && <div onClick={() => setSidebarOpen(false)} className="fixed inset-0 bg-black/40 z-20 lg:hidden" />}
-        <main id="main" tabIndex={-1} className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-[1600px] w-full mx-auto">
+        <main id="main" tabIndex={-1} className="flex-1 min-w-0 overflow-y-auto">
+          <div className="p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight mb-6">{activeTab}</h1>
           <Suspense fallback={<p role="status" className="text-sm text-muted">Loading…</p>}>
           {activeTab === 'Overview' && <Dashboard {...c} />}
-          {activeTab === 'Sessions' && <Sessions {...c} />}
           {activeTab === 'Cognitive Traps' && <Traps {...c} />}
           {activeTab === 'IP Quarantine' && <Quarantine {...c} />}
           {activeTab === 'Detection Ladder' && <Ladder {...c} />}
@@ -56,6 +55,7 @@ export default function App() {
           {activeTab === 'Integrations' && <Integrations api={api} />}
           {activeTab === 'Alerts & Rules' && <AlertRules api={api} />}
           </Suspense>
+          </div>
         </main>
       </div>
       <Drawer {...c} />

@@ -42,11 +42,11 @@ export default function Header(c: Ctx) {
             <div className="relative hidden md:flex items-center">
               <Search className="w-4 h-4 text-muted absolute left-3 pointer-events-none" />
               <input
-                aria-label="Search sessions, IPs or missions"
+                aria-label="Search attackers, IPs or missions"
                 type="text"
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search threat sessions, IPs, or missions…"
+                onChange={(e) => { setSearchTerm(e.target.value); setActiveTab('Attackers'); }}
+                placeholder="Search attackers, IPs, or missions…"
                 className="pl-9 pr-4 py-2 w-64 lg:w-80 bg-[#F3F6F9] dark:bg-[#112038] text-xs text-[#343a40] dark:text-white rounded-md border border-transparent dark:border-[#1E3350] focus:ring-2 focus:ring-accent/30 focus:bg-white dark:focus:bg-[#0F1B30] transition-all placeholder-[#64748B]"
               />
             </div>

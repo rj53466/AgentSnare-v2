@@ -1,25 +1,26 @@
 import { useState } from 'react';
 import Headline from '../components/Headline';
 import Card from '../components/Card';
-import VirtualTable from '../components/VirtualTable';
-import { TIER, fmtTimeOnly } from '../util';
+import AttackerTable from '../components/AttackerTable';
 import type { Ctx } from '../hooks/useApp';
 
 const ACTIVE_S = 300;
 
 export default function LiveAttacks(c: Ctx) {
-  const { sessions, openDrawer, isRefreshing, refresh } = c;
+  const { sessions, isRefreshing, refresh } = c;
   const [paused, setPaused] = useState(false);
   const [frozen, setFrozen] = useState<typeof sessions>([]);
   const [aiOnly, setAiOnly] = useState(false);
   const src = paused ? frozen : sessions;
   const now = Date.now() / 1000;
-  const live = src.filter((s) => now - (s.last_ts || 0) <= ACTIVE_S && (!aiOnly || s.max_tier >= 2)).sort((a, b) => (b.last_ts || 0) - (a.last_ts || 0));
-  const ai = live.filter((s) => s.max_tier >= 3).length;
+  // An attacker is live if any of its sessions moved in the last 5 minutes; show all its sessions.
+  const liveIps = new Set(src.filter((s) => now - (s.last_ts || 0) <= ACTIVE_S && (!aiOnly || s.max_tier >= 2)).map((s) => s.ip || 'unknown'));
+  const live = src.filter((s) => liveIps.has(s.ip || 'unknown'));
+  const ai = new Set(live.filter((s) => s.max_tier >= 3).map((s) => s.ip || 'unknown')).size;
   return (
     <>
       <Headline>
-        {live.length === 0 ? 'Quiet right now: no visitor in the last 5 minutes.' : `${live.length} session${live.length === 1 ? '' : 's'} active in the last 5 minutes, ${ai} confirmed AI agent${ai === 1 ? '' : 's'}.`}
+        {live.length === 0 ? 'Quiet right now: no visitor in the last 5 minutes.' : `${liveIps.size} attacker${liveIps.size === 1 ? '' : 's'} active in the last 5 minutes (${live.length} session${live.length === 1 ? '' : 's'}), ${ai} confirmed AI. Select an attacker to see its sessions.`}
       </Headline>
       <Card
         title="Live attacks"
@@ -33,16 +34,7 @@ export default function LiveAttacks(c: Ctx) {
           </div>
         }
       >
-        <VirtualTable
-          label="Live attacks" rows={live} rowKey={(s) => s.sid} onRow={(s) => openDrawer(s.sid)}
-          cols={[
-            { header: 'Last seen', width: '1fr', cell: (s) => fmtTimeOnly(s.last_ts) },
-            { header: 'Source IP', width: '1.3fr', cell: (s) => <span className="font-mono">{s.ip || '—'}</span> },
-            { header: 'Verdict', width: '2fr', cell: (s) => { const [l, cls, d] = TIER[s.max_tier] || TIER[0]; return <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${cls}`}>{l} {d}</span>; } },
-            { header: 'Maze hops', width: '1fr', cell: (s) => s.maze_hops },
-            { header: 'Decoy touched', width: '1.4fr', cell: (s) => (s.canary_hit ? 'Planted credential reused' : s.honey_hits ? 'Decoy hit' : '—') },
-          ]}
-        />
+        <AttackerTable c={c} sessions={live} />
       </Card>
     </>
   );

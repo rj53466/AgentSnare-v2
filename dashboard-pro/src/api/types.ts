@@ -175,7 +175,7 @@ export interface IpPolicyData {
 }
 
 export const TABS = [
-  'Overview', 'Live Attacks', 'Attackers', 'Sessions', 'AI Attribution', 'AI Analyst',
+  'Overview', 'Live Attacks', 'Attackers', 'AI Attribution', 'AI Analyst',
   'Honeytokens', 'Cognitive Traps', 'Detection Ladder', 'Protected Sites', 'Sensors',
   'IP Quarantine', 'Alerts & Rules', 'Integrations', 'SIEM Telemetry', 'Reports', 'Settings',
 ] as const;

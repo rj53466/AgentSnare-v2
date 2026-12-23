@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, ShieldAlert, Activity, Sliders, Search, Cpu, Terminal, Eye, Server, Share2, Download, Bell, Home, Radio, User, Key, Layers } from 'lucide-react';
+import { Shield, ShieldAlert, Activity, Sliders, Search, Cpu, Terminal, Server, Share2, Download, Bell, Home, Radio, User, Key, Layers } from 'lucide-react';
 import type { Ctx } from '../hooks/useApp';
 
 export default function Sidebar(c: Ctx) {
@@ -35,7 +35,7 @@ export default function Sidebar(c: Ctx) {
 
           <nav aria-label="Main" className="py-4 px-3">
             {[
-              { group: 'Monitor', items: [{ id: 'Overview', icon: Home }, { id: 'Live Attacks', icon: Radio }, { id: 'Attackers', icon: User }, { id: 'Sessions', icon: Eye }, { id: 'AI Attribution', icon: Cpu }, { id: 'AI Analyst', icon: Search }] },
+              { group: 'Monitor', items: [{ id: 'Overview', icon: Home }, { id: 'Live Attacks', icon: Radio }, { id: 'Attackers', icon: User }, { id: 'AI Attribution', icon: Cpu }, { id: 'AI Analyst', icon: Search }] },
               { group: 'Deception', items: [{ id: 'Honeytokens', icon: Key }, { id: 'Cognitive Traps', icon: Sliders }, { id: 'Detection Ladder', icon: Activity }, { id: 'Protected Sites', icon: Server }, { id: 'Sensors', icon: Layers }] },
               { group: 'Respond', items: [{ id: 'IP Quarantine', icon: Shield }, { id: 'Alerts & Rules', icon: Bell }, { id: 'Integrations', icon: Share2 }, { id: 'SIEM Telemetry', icon: Terminal }, { id: 'Reports', icon: Download }] },
               { group: 'Admin', items: [{ id: 'Settings', icon: Sliders }] },
