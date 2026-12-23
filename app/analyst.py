@@ -412,7 +412,7 @@ def test_connection(conn, secret):
         _add_usage(conn, used)
         if out["latency_ms"] > 20000:
             out["warnings"].append(f"Slow reply ({out['latency_ms'] // 1000} s). Free models queue; summaries may take up to {FREE_TIMEOUT_S} s.")
-        out["ok"] = isinstance(obj, dict) and obj.get("ok") is True
+        out["ok"] = isinstance(obj, dict)  # a JSON object back is what summaries need; exact wording varies by model
         out["message"] = (f"Connected. {out['model']} answered in {out['latency_ms']} ms." if out["ok"]
                           else "Connected, but the model did not follow the JSON instruction; try another model.")
     except ProviderError as e:
@@ -463,7 +463,9 @@ FILTER_JSON_SCHEMA = {
 
 
 def _post_json(url, body, headers, timeout=60):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **headers})
+    # Explicit User-Agent: Cloudflare-fronted APIs (Groq) answer 403 "error code: 1010" to Python's default one.
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "agentsnare-analyst/1.0", **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - scheme validated in put_config
             return json.loads(r.read(1_000_000))

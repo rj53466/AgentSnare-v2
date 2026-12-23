@@ -53,6 +53,7 @@ for prov, default_model in (("openrouter", "openrouter/free"), ("groq", "openai/
     assert r["source"] == f"ai:{prov}" and r["summary"] == "Agent replayed planted AWS keys.", r
     path, headers, body = H.seen
     assert path == "/v1/chat/completions" and headers["Authorization"] == "Bearer free-key-123" and body["model"] == default_model
+    assert not headers.get("User-Agent", "").startswith("Python-urllib")  # Cloudflare (Groq) bans it: 403 code 1010
 
     # rate limited -> template + clear notice, no crash
     plan.append((429, "{}"))
