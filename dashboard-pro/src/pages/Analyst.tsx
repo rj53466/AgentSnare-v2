@@ -2,12 +2,19 @@ import Headline from '../components/Headline';
 import { useCallback, useEffect, useState } from 'react';
 
 type Api = (path: string, options?: RequestInit) => Promise<any>;
-type Cfg = { provider: string; model: string; base_url: string; has_key: boolean; daily_token_cap: number; wizard_done: boolean; data_goes_to: string; tokens_used_today: number; providers: string[] };
+type Cfg = { provider: string; model: string; base_url: string; has_key: boolean; daily_token_cap: number; wizard_done: boolean; data_goes_to: string; free_tier?: boolean; tokens_used_today: number; providers: string[] };
 type Incident = { id: string; max_tier: number; last_ts: number };
 
 const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900';
 const button = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800';
-const LABEL: Record<string, string> = { none: 'No AI (templates only)', openai: 'OpenAI (API key)', anthropic: 'Anthropic Claude (Console API key)', ollama: 'Local model (Ollama)', bedrock: 'AWS Bedrock (API key)', vertex: 'Google Gemini (API key)' };
+const LABEL: Record<string, string> = { none: 'No AI (templates only)', openai: 'OpenAI (API key)', anthropic: 'Anthropic Claude (Console API key)', ollama: 'Local model (Ollama)', bedrock: 'AWS Bedrock (API key)', vertex: 'Google Gemini (AI Studio key, free tier available)', openrouter: 'OpenRouter free models (API key)', groq: 'Groq free tier (API key)' };
+const GROUPS: [string, string[]][] = [['No AI', ['none']], ['Free', ['openrouter', 'groq', 'vertex']], ['Local', ['ollama']], ['Paid', ['anthropic', 'openai', 'bedrock']]];
+const FREE_HELP: Record<string, string> = {
+  openrouter: 'Free key at openrouter.ai/keys, no card. Model "openrouter/free" picks a working free model automatically. About 20 requests a minute and a small daily cap.',
+  groq: 'Free key at console.groq.com/keys, no card. Default model openai/gpt-oss-20b. Free-tier minute and daily caps apply.',
+  vertex: 'Free key at aistudio.google.com/apikey. Free-tier prompts may be used by Google to improve its models.',
+};
+const FIXED_URL = new Set(['openrouter', 'groq']);
 
 export default function Analyst({ api, incidents }: { api: Api; incidents: Incident[] }) {
   const [cfg, setCfg] = useState<Cfg | null>(null);
@@ -20,6 +27,8 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
   const [patterns, setPatterns] = useState<any>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [freeModels, setFreeModels] = useState<string[]>([]);
+  useEffect(() => { if (form.provider === 'openrouter' && !freeModels.length) api('/api/analyst/free-models').then((r) => setFreeModels(r.models || [])).catch(() => setFreeModels(['openrouter/free'])); }, [form.provider, freeModels.length, api]);
 
   const load = useCallback(async () => {
     try {
@@ -46,7 +55,7 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
       {cfg && !cfg.wizard_done && (
         <div className="rounded-xl border border-teal-500/50 p-4">
           <h3 className="font-semibold">Optional: connect an AI model</h3>
-          <p className="mb-3 text-sm text-muted">Nicer wording and free-form questions. Skip it and you still get summaries, techniques and filters from templates.</p>
+          <p className="mb-3 text-sm text-muted">Nicer wording and free-form questions. Free choices: OpenRouter or Groq (free key, no card), or a local Ollama model. Skip it and you still get summaries, techniques and filters from templates.</p>
           <button className={button} disabled={busy} onClick={() => run(async () => { await post('/api/analyst/skip'); await load(); })}>Skip — use templates only</button>
         </div>
       )}
@@ -95,11 +104,13 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
           <h3 className="font-semibold">AI provider</h3>
           <p className="text-xs text-muted">Data is sent to: <b>{cfg.data_goes_to}</b> · tokens today {cfg.tokens_used_today} of {cfg.daily_token_cap}. Claude Pro/Max logins are not supported; use a Console API key.</p>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm">Provider<select className={input} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })}>{cfg.providers.map((p) => <option key={p} value={p}>{LABEL[p] ?? p}</option>)}</select></label>
-            <label className="block text-sm">Model (optional)<input className={input} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} /></label>
+            <label className="block text-sm">Provider<select className={input} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })}>{GROUPS.map(([g, ps]) => <optgroup key={g} label={g}>{ps.filter((p) => cfg.providers.includes(p)).map((p) => <option key={p} value={p}>{LABEL[p] ?? p}</option>)}</optgroup>)}</select></label>
+            <label className="block text-sm">Model (optional)<input className={input} list={form.provider === 'openrouter' ? 'free-models' : undefined} placeholder={form.provider === 'openrouter' ? 'openrouter/free' : form.provider === 'groq' ? 'openai/gpt-oss-20b' : ''} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} /></label>
+            <datalist id="free-models">{freeModels.map((m) => <option key={m} value={m} />)}</datalist>
+            {FREE_HELP[form.provider] && <p className="text-xs text-muted sm:col-span-2">{FREE_HELP[form.provider]} Incident facts (sanitised, no secrets) are sent to this service; free tiers may log or train on them, so use a paid or local model for sensitive data.</p>}
             {aiOn || form.provider !== 'none' ? <>
-              <label className="block text-sm">API key {cfg.has_key ? '(stored, leave blank to keep)' : ''}<input className={input} type="password" autoComplete="off" value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} /></label>
-              <label className="block text-sm">Base URL {form.provider === 'bedrock' ? '(required, e.g. https://bedrock-runtime.us-east-1.amazonaws.com)' : form.provider === 'ollama' ? '(defaults to local Ollama)' : '(optional)'}<input className={input} value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} /></label>
+              <label className="block text-sm">API key {cfg.has_key && form.provider === cfg.provider ? '(stored, leave blank to keep)' : form.provider === 'ollama' ? '(not needed)' : '(required)'}<input className={input} type="password" autoComplete="off" value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} /></label>
+              {!FIXED_URL.has(form.provider) && <label className="block text-sm">Base URL {form.provider === 'bedrock' ? '(required, e.g. https://bedrock-runtime.us-east-1.amazonaws.com)' : form.provider === 'ollama' ? '(defaults to local Ollama)' : '(optional)'}<input className={input} value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} /></label>}
             </> : null}
             <label className="block text-sm">Daily token cap<input className={input} type="number" min={1000} value={form.daily_token_cap} onChange={(e) => setForm({ ...form, daily_token_cap: Number(e.target.value) })} /></label>
           </div>

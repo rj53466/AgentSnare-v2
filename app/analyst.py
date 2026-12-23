@@ -9,7 +9,9 @@ Safety (attacker text is hostile):
   * never in the detection path; runs on demand in the dashboard process; a daily token cap bounds cost
 Providers: none (default), openai (API key), anthropic (Console API key only), ollama (local), bedrock (AWS Bedrock API
 key, not full SigV4 -- the operator's base_url names the region/model endpoint), vertex (Google Gemini API key, the
-"express mode" key-based path, not a full Vertex service-account). Claude Pro/Max OAuth tokens are refused.
+"express mode" key-based path, not a full Vertex service-account; AI Studio keys have a free tier), and two free-tier
+OpenAI-compatible services: openrouter (":free" models, default router "openrouter/free") and groq. Claude Pro/Max OAuth
+tokens are refused.
 """
 import ipaddress
 import json
@@ -20,7 +22,12 @@ import urllib.request
 
 from app import attrib, detect, incidents, settings
 
-PROVIDERS = ("none", "openai", "anthropic", "ollama", "bedrock", "vertex")
+PROVIDERS = ("none", "openrouter", "groq", "vertex", "ollama", "openai", "anthropic", "bedrock")
+# Free-tier, OpenAI-compatible services: fixed endpoint (the key only works there) and a default model.
+# ponytail: model names churn on free tiers; the operator can override, and openrouter/free picks a live one itself.
+FREE = {"openrouter": ("https://openrouter.ai/api", "openrouter/free"),
+        "groq": ("https://api.groq.com/openai", "openai/gpt-oss-20b")}
+OPENAI_STYLE = ("openai", *FREE)
 CFG_KEY = "analyst.config"
 DEFAULT_CFG = {"provider": "none", "model": "", "base_url": "", "api_key": "", "daily_token_cap": 50000, "wizard_done": False}
 FILTER_KEYS = {"tier_gte": int, "ip": str, "hours": int, "path_contains": str, "harness": str, "limit": int}
@@ -260,12 +267,16 @@ def put_config(conn, secret, new):
     cfg = {**old, **{k: v for k, v in (new or {}).items() if k in DEFAULT_CFG}}
     if cfg["provider"] not in PROVIDERS:
         raise ValueError("provider must be one of " + ", ".join(PROVIDERS))
-    key = cfg.get("api_key") or ""
-    if not key or key.startswith("•"):
-        key = old.get("api_key", "")
+    key = (new or {}).get("api_key") or ""  # from the request only; the merge above would copy the old provider's key
+    if (not key or key.startswith("•")) and cfg["provider"] == old.get("provider"):
+        key = old.get("api_key", "")  # blank = keep the stored key, but never hand one provider's key to another
+    elif key.startswith("•"):
+        key = ""
     if key.startswith("sk-ant-oat") or key.startswith("sk-ant-ort"):  # Claude Pro/Max OAuth tokens: forbidden by Anthropic's terms
         raise ValueError("Claude Pro/Max subscription logins cannot be used here. Use a Claude Console API key.")
-    if cfg["provider"] in ("openai", "anthropic", "bedrock", "vertex") and not key:
+    if cfg["provider"] in FREE:
+        cfg["base_url"] = ""  # the endpoint is fixed for these providers
+    if cfg["provider"] in ("openai", "anthropic", "bedrock", "vertex", *FREE) and not key:
         raise ValueError(f"{cfg['provider']} needs an API key")
     if cfg["provider"] == "ollama" and not cfg["base_url"]:
         cfg["base_url"] = "http://127.0.0.1:11434"
@@ -291,8 +302,10 @@ def view(cfg):
     out["has_key"] = bool(cfg.get("api_key"))
     out["data_goes_to"] = {"none": "nowhere (templates only)", "ollama": cfg.get("base_url") or "local Ollama",
                            "openai": "api.openai.com", "anthropic": "api.anthropic.com",
-                           "bedrock": cfg.get("base_url") or "AWS Bedrock", "vertex": "generativelanguage.googleapis.com"
+                           "bedrock": cfg.get("base_url") or "AWS Bedrock", "vertex": "generativelanguage.googleapis.com",
+                           "openrouter": "openrouter.ai (free models)", "groq": "api.groq.com (free tier)",
                            }.get(cfg["provider"], "?")
+    out["free_tier"] = cfg["provider"] in (*FREE, "vertex")
     return out
 
 
@@ -370,34 +383,64 @@ def _post_json(url, body, headers, timeout=60):
         with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - scheme validated in put_config
             return json.loads(r.read(1_000_000))
     except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise RuntimeError("provider rate limit reached (HTTP 429); free tiers have per-minute and daily caps, try again later") from None
         raise RuntimeError(f"provider returned HTTP {e.code}") from None
     except (OSError, ValueError) as e:
         raise RuntimeError(f"provider unreachable: {type(e).__name__}") from None
+
+
+def _json_reply(text):
+    """Model reply -> JSON object. Small free models often wrap it in ``` fences or add a sentence around it."""
+    text = (text or "").strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        i, j = text.find("{"), text.rfind("}")
+        if i < 0 or j <= i:
+            raise ValueError("model reply is not JSON") from None
+        return json.loads(text[i:j + 1])  # still goes through the schema gate afterwards
+
+
+_free_cache = {"ts": 0.0, "models": []}
+
+
+def free_models():
+    """Live list of OpenRouter's free models (public endpoint, no key, nothing about us is sent). Cached for an hour."""
+    if time.time() - _free_cache["ts"] < 3600 and _free_cache["models"]:
+        return _free_cache["models"]
+    req = urllib.request.Request("https://openrouter.ai/api/v1/models", headers={"User-Agent": "analyst"})
+    with urllib.request.urlopen(req, timeout=15) as r:  # nosec B310
+        data = json.loads(r.read(5_000_000)).get("data", [])
+    ids = sorted(m["id"] for m in data if isinstance(m, dict) and str(m.get("id", "")).endswith(":free"))
+    _free_cache.update(ts=time.time(), models=["openrouter/free", *ids])
+    return _free_cache["models"]
 
 
 def complete(cfg, task, data, schema=None):
     """-> (parsed_json, tokens_used). Raises RuntimeError on transport problems."""
     user = _provider_input(task, data)
     p = cfg["provider"]
-    if p == "openai":
-        r = _post_json((cfg["base_url"] or "https://api.openai.com").rstrip("/") + "/v1/chat/completions",
-                       {"model": cfg["model"] or "gpt-4o-mini", "response_format": {"type": "json_object"}, "max_tokens": MAX_OUTPUT_TOKENS,
+    if p in OPENAI_STYLE:
+        base, model = FREE.get(p, (cfg["base_url"] or "https://api.openai.com", "gpt-4o-mini"))
+        r = _post_json(base.rstrip("/") + "/v1/chat/completions",
+                       {"model": cfg["model"] or model, "response_format": {"type": "json_object"}, "max_tokens": MAX_OUTPUT_TOKENS,
                         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]},
                        {"Authorization": "Bearer " + cfg["api_key"]})
-        return json.loads(r["choices"][0]["message"]["content"]), int(r.get("usage", {}).get("total_tokens", len(user) // 4 + 700))
+        return _json_reply(r["choices"][0]["message"].get("content")), int(r.get("usage", {}).get("total_tokens", len(user) // 4 + 700))
     if p == "anthropic":
         r = _post_json((cfg["base_url"] or "https://api.anthropic.com").rstrip("/") + "/v1/messages",
                        {"model": cfg["model"] or "claude-haiku-5-5", "max_tokens": MAX_OUTPUT_TOKENS, "system": SYSTEM,
                         "messages": [{"role": "user", "content": user}]},
                        {"x-api-key": cfg["api_key"], "anthropic-version": "2023-06-01"})
         u = r.get("usage", {})
-        return json.loads(r["content"][0]["text"]), int(u.get("input_tokens", 0) + u.get("output_tokens", 0)) or len(user) // 4 + 700
+        return _json_reply(r["content"][0]["text"]), int(u.get("input_tokens", 0) + u.get("output_tokens", 0)) or len(user) // 4 + 700
     if p == "ollama":
         r = _post_json(cfg["base_url"].rstrip("/") + "/api/chat",
                        {"model": cfg["model"] or "llama3.1", "stream": False, "format": schema or "json",
                         "options": {"num_predict": 240, "temperature": 0},
                         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]}, {})
-        return json.loads(r["message"]["content"]), int(r.get("prompt_eval_count", 0) + r.get("eval_count", 0)) or len(user) // 4 + 700
+        return _json_reply(r["message"]["content"]), int(r.get("prompt_eval_count", 0) + r.get("eval_count", 0)) or len(user) // 4 + 700
     if p == "bedrock":
         # Bedrock API-key path (Bearer auth on bedrock-runtime), not full SigV4; base_url names the
         # region endpoint, e.g. https://bedrock-runtime.us-east-1.amazonaws.com
@@ -408,7 +451,7 @@ def complete(cfg, task, data, schema=None):
                        {"Authorization": "Bearer " + cfg["api_key"]})
         text = r["output"]["message"]["content"][0]["text"]
         u = r.get("usage", {})
-        return json.loads(text), int(u.get("inputTokens", 0) + u.get("outputTokens", 0)) or len(user) // 4 + 700
+        return _json_reply(text), int(u.get("inputTokens", 0) + u.get("outputTokens", 0)) or len(user) // 4 + 700
     if p == "vertex":
         # Gemini API-key ("express mode") path, not a full Vertex service-account.
         model = cfg["model"] or "gemini-2.0-flash"
@@ -417,7 +460,7 @@ def complete(cfg, task, data, schema=None):
                         "systemInstruction": {"parts": [{"text": SYSTEM}]},
                         "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUTPUT_TOKENS}}, {})
         text = r["candidates"][0]["content"]["parts"][0]["text"]
-        return json.loads(text), int(r.get("usageMetadata", {}).get("totalTokenCount", 0)) or len(user) // 4 + 700
+        return _json_reply(text), int(r.get("usageMetadata", {}).get("totalTokenCount", 0)) or len(user) // 4 + 700
     raise RuntimeError("no provider configured")
 
 

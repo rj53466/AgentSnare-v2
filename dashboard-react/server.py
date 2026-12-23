@@ -992,6 +992,14 @@ def api_analyst_config(authed: bool = Depends(verify_token)):
                                     "providers": list(analyst.PROVIDERS)})
 
 
+@app.get("/api/analyst/free-models")
+def api_analyst_free_models(authed: bool = Depends(verify_token)):
+    try:
+        return {"provider": "openrouter", "models": analyst.free_models()}
+    except Exception:  # offline or OpenRouter down: the UI falls back to the default router
+        return {"provider": "openrouter", "models": ["openrouter/free"], "notice": "Could not fetch the live list; openrouter/free picks a free model itself."}
+
+
 @app.put("/api/analyst/config")
 def api_put_analyst_config(req: AnalystConfigRequest, authed: bool = Depends(verify_token)):
     return _analyst_call(lambda c: analyst.put_config(c, get_secret(), req.model_dump()))
