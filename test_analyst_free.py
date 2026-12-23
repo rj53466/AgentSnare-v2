@@ -96,7 +96,6 @@ analyst.summarize(db, SEC, "inc1")
 assert analyst.tokens_used(db) == before, "rejected request must not eat the daily budget"
 analyst.put_config(db, SEC, {"provider": "none"})
 assert analyst.test_connection(db, SEC)["ok"] is False
-srv.shutdown()
 print("analyst free providers ok")
 
 # thinking model that runs out of output allowance -> clear message, real usage counted (not the full reservation)
@@ -120,3 +119,27 @@ t = analyst.test_connection(db, SEC)
 assert not t["ok"] and "reasoning" in t["message"], t
 srv2.shutdown()
 print("reasoning overflow ok")
+
+# Sensors status: follows the provider/model/key automatically
+analyst.put_config(db, SEC, {"provider": "none"})
+assert analyst.status(db, SEC)["state"] == "off"
+analyst.put_config(db, SEC, {"provider": "groq", "api_key": "gsk-test-1"})
+analyst.FREE["groq"] = (mock, "openai/gpt-oss-20b")
+st = analyst.status(db, SEC)
+assert st["state"] == "untested" and st["model"] == "openai/gpt-oss-20b", st
+plan.append((200, '{"ok": true}'))
+tc = analyst.test_connection(db, SEC)
+assert analyst.status(db, SEC)["state"] == "working", (tc, analyst.status(db, SEC))
+analyst.put_config(db, SEC, {"provider": "groq", "model": "qwen/qwen3.6-27b"})  # model change -> not tested yet
+assert analyst.status(db, SEC)["state"] == "untested"
+plan.append((401, "{}"))
+analyst.summarize(db, SEC, "inc1")  # a real request failing turns it red without pressing Test
+st = analyst.status(db, SEC)
+assert st["state"] == "failing" and st["source"] == "use", st
+plan.append((200, json.dumps({"summary": "s", "key_points": []})))
+analyst.summarize(db, SEC, "inc1")
+assert analyst.status(db, SEC)["state"] == "working"
+analyst.put_config(db, SEC, {"provider": "groq", "api_key": "gsk-test-2"})  # new key -> not tested yet
+assert analyst.status(db, SEC)["state"] == "untested"
+srv.shutdown()
+print("sensors AI status ok")

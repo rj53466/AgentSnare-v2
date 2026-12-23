@@ -101,11 +101,11 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
       </div>
 
       {cfg && (
-        <form className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('/api/analyst/config', { method: 'PUT', body: JSON.stringify(form) }); setForm({ ...form, api_key: '' }); await load(); }); }}>
+        <form className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('/api/analyst/config', { method: 'PUT', body: JSON.stringify(form) }); setForm({ ...form, api_key: '' }); setProbe(null); if (form.provider !== 'none') setProbe(await post('/api/analyst/test')); await load(); }); }}>
           <h3 className="font-semibold">AI provider</h3>
           <p className="text-xs text-muted">Data is sent to: <b>{cfg.data_goes_to}</b> · tokens today {cfg.tokens_used_today} of {cfg.daily_token_cap}. Claude Pro/Max logins are not supported; use a Console API key.</p>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm">Provider<select className={input} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })}>{GROUPS.map(([g, ps]) => <optgroup key={g} label={g}>{ps.filter((p) => cfg.providers.includes(p)).map((p) => <option key={p} value={p}>{LABEL[p] ?? p}</option>)}</optgroup>)}</select></label>
+            <label className="block text-sm">Provider<select className={input} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value, model: e.target.value === cfg.provider ? cfg.model : '', base_url: e.target.value === cfg.provider ? cfg.base_url : '', api_key: '' })}>{GROUPS.map(([g, ps]) => <optgroup key={g} label={g}>{ps.filter((p) => cfg.providers.includes(p)).map((p) => <option key={p} value={p}>{LABEL[p] ?? p}</option>)}</optgroup>)}</select></label>
             <label className="block text-sm">Model (optional)<input className={input} list={form.provider === 'openrouter' ? 'free-models' : undefined} placeholder={form.provider === 'openrouter' ? 'openrouter/free' : form.provider === 'groq' ? 'openai/gpt-oss-20b' : ''} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} /></label>
             <datalist id="free-models">{freeModels.map((m) => <option key={m} value={m} />)}</datalist>
             {FREE_HELP[form.provider] && <p className="text-xs text-muted sm:col-span-2">{FREE_HELP[form.provider]} Incident facts (sanitised, no secrets) are sent to this service; free tiers may log or train on them, so use a paid or local model for sensitive data.</p>}
@@ -119,7 +119,7 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
             <button type="submit" className={button} disabled={busy}>Save</button>
             <button type="button" className={button} disabled={busy || cfg.provider === 'none'} title={cfg.provider === 'none' ? 'Save a provider first' : 'Sends one tiny request with no incident data'}
               onClick={() => run(async () => { setProbe(null); setProbe(await post('/api/analyst/test')); await load(); })}>Test connection</button>
-            <span className="text-xs text-muted">Tests the saved settings. Save first if you changed anything.</span>
+            <span className="text-xs text-muted">Save tests the connection automatically; the result also shows on the Sensors page.</span>
           </div>
           {probe && (
             <div role="status" className={`rounded-lg p-3 text-sm ${probe.ok ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200'}`}>

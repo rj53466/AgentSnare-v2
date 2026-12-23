@@ -13,6 +13,7 @@ key, not full SigV4 -- the operator's base_url names the region/model endpoint),
 OpenAI-compatible services: openrouter (":free" models, default router "openrouter/free") and groq. Claude Pro/Max OAuth
 tokens are refused.
 """
+import hashlib
 import ipaddress
 import json
 import re
@@ -265,6 +266,9 @@ def get_config(conn, secret):
 def put_config(conn, secret, new):
     old = get_config(conn, secret)
     cfg = {**old, **{k: v for k, v in (new or {}).items() if k in DEFAULT_CFG}}
+    if cfg["provider"] != old.get("provider"):  # model names and URLs belong to one provider
+        cfg["model"] = (new or {}).get("model", "")
+        cfg["base_url"] = (new or {}).get("base_url", "")
     if cfg["provider"] not in PROVIDERS:
         raise ValueError("provider must be one of " + ", ".join(PROVIDERS))
     key = (new or {}).get("api_key") or ""  # from the request only; the merge above would copy the old provider's key
@@ -369,17 +373,57 @@ def _budgeted_complete(conn, cfg, task, data, schema=None):
     ).rowcount:
         raise DailyBudgetExceeded("Daily AI token cap leaves insufficient budget for this request")
     # A failed request may already have been billed. Keep its reservation if usage is unavailable.
+    t0 = time.time()
     try:
         obj, used = complete(cfg, task, data, schema)
     except ProviderError as e:
         if e.code in (400, 401, 403, 404, 429):  # rejected before any generation: nothing was billed
             _add_usage(conn, -reserved, key)
+        _record_health(conn, cfg, False, str(e), "use")
         raise
     except ReasoningOverflow as e:
         _add_usage(conn, e.used - reserved, key)
+        _record_health(conn, cfg, False, str(e), "use")
         raise
     _add_usage(conn, max(0, used) - reserved, key)
+    _record_health(conn, cfg, True, "Last request answered.", "use", int((time.time() - t0) * 1000))
     return obj
+
+
+HEALTH_KEY = "analyst.health"
+
+
+def _fingerprint(cfg):
+    """Provider + model + key identity (hash only): a change to any of them means 'not tested yet'."""
+    k = hashlib.sha256((cfg.get("api_key") or "").encode()).hexdigest()[:12]
+    return f"{cfg['provider']}|{effective_model(cfg)}|{cfg.get('base_url', '')}|{k}"
+
+
+def _record_health(conn, cfg, ok, message, source, latency_ms=None):
+    rec = {"fp": _fingerprint(cfg), "ok": ok, "message": sanitize(message, 300), "source": source, "ts": time.time(), "latency_ms": latency_ms}
+    conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                 (HEALTH_KEY, json.dumps(rec)))
+
+
+def status(conn, secret):
+    """What the Sensors page shows: which AI is configured and whether it is actually answering."""
+    cfg = get_config(conn, secret)
+    out = {"provider": cfg["provider"], "model": effective_model(cfg) if cfg["provider"] != "none" else "",
+           "data_goes_to": view(cfg)["data_goes_to"], "free_tier": cfg["provider"] in (*FREE, "vertex"),
+           "tokens_today": tokens_used(conn), "daily_token_cap": cfg["daily_token_cap"],
+           "state": "off", "message": "AI is off; summaries use templates.", "checked_ts": None, "latency_ms": None, "source": None}
+    if cfg["provider"] == "none":
+        return out
+    r = conn.execute("SELECT value FROM settings WHERE key = ?", (HEALTH_KEY,)).fetchone()
+    h = json.loads(r[0]) if r else None
+    if not h or h.get("fp") != _fingerprint(cfg):
+        out.update(state="untested", message="Saved but not tested yet. Use Test connection on the AI Analyst page.")
+    else:
+        out.update(state="working" if h["ok"] else "failing", message=h["message"], checked_ts=h["ts"],
+                   latency_ms=h.get("latency_ms"), source=h["source"])
+    if out["state"] == "working" and out["tokens_today"] >= cfg["daily_token_cap"] - SUMMARY_TOKENS_EST:
+        out.update(state="budget", message="Working, but today's token cap is used up; templates until 00:00 UTC.")
+    return out
 
 
 SUMMARY_TOKENS_EST = 3500  # roughly what one incident summary reserves
@@ -394,6 +438,13 @@ def effective_model(cfg):
 def test_connection(conn, secret):
     """One tiny request (no incident data) to prove key, model and JSON replies work. Plain-language result."""
     cfg = get_config(conn, secret)
+    out = _test(conn, cfg)
+    if cfg["provider"] != "none":
+        _record_health(conn, cfg, out["ok"], out["message"], "test", out["latency_ms"])
+    return out
+
+
+def _test(conn, cfg):
     out = {"ok": False, "provider": cfg["provider"], "model": effective_model(cfg), "data_goes_to": view(cfg)["data_goes_to"],
            "latency_ms": None, "tokens": 0, "warnings": []}
     if cfg["provider"] == "none":

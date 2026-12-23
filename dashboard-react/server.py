@@ -946,7 +946,12 @@ def api_sensors(authed: bool = Depends(verify_token)):
     svc = [("Honeypot app", 8000, _honeypot_up()), ("JA3 / TLS proxy", int(os.environ.get("JA3_PROXY_PORT", "4001")), None),
            ("Orbital edge", int(os.environ.get("ORBITAL_PORT", "4002")), None), ("Dashboard API", 8501, True)]
     out = [{"name": n, "port": p, "up": _port_up(p) if up is None else up} for n, p, up in svc]
-    return {"sensors": out, "checked_ts": time.time(), "remote_heartbeat": False}
+    try:
+        with closing(store.connect(str(get_db_path()), readonly=False)) as conn:
+            ai = analyst.status(conn, get_secret())
+    except Exception:  # never let the AI card break the sensor list
+        ai = {"provider": "unknown", "state": "failing", "message": "Could not read the analyst settings."}
+    return {"sensors": out, "ai": ai, "checked_ts": time.time(), "remote_heartbeat": False}
 
 
 @app.post("/api/breadcrumbs/kit")
