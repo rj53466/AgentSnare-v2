@@ -324,10 +324,24 @@ def _add_usage(conn, n, key=None):
 
 
 MAX_OUTPUT_TOKENS = 700
+# Free tiers mostly serve "thinking" models that spend 700-1,800 hidden reasoning tokens before answering;
+# with 700 they stop mid-thought with an empty reply (measured on OpenRouter, Dec 2026). They are also slow.
+FREE_OUTPUT_TOKENS = 2500
+FREE_TIMEOUT_S = 150
+
+
+def _out_tokens(cfg):
+    return FREE_OUTPUT_TOKENS if cfg["provider"] in FREE else MAX_OUTPUT_TOKENS
 
 
 class DailyBudgetExceeded(RuntimeError):
     pass
+
+
+class ReasoningOverflow(ValueError):
+    def __init__(self, msg, used=0):
+        super().__init__(msg)
+        self.used = used
 
 
 class ProviderError(RuntimeError):
@@ -343,7 +357,8 @@ def _provider_input(task, data):
 def _budgeted_complete(conn, cfg, task, data, schema=None):
     # The serialized prompt bytes plus message overhead give a conservative estimate.
     # Provider-reported usage reconciles the reservation after a successful response.
-    reserved = len(_provider_input(task, data)) + len(SYSTEM.encode()) + 128 + MAX_OUTPUT_TOKENS
+    # ~3 characters per token for this JSON-heavy prompt (measured ~3.4); the output allowance is reserved in full.
+    reserved = (len(_provider_input(task, data)) + len(SYSTEM.encode())) // 3 + 128 + _out_tokens(cfg)
     cap = cfg["daily_token_cap"]
     key = _usage_key()
     if reserved > cap or not conn.execute(
@@ -357,8 +372,11 @@ def _budgeted_complete(conn, cfg, task, data, schema=None):
     try:
         obj, used = complete(cfg, task, data, schema)
     except ProviderError as e:
-        if e.code in (400, 401, 403, 404):  # rejected before any generation: nothing was billed
+        if e.code in (400, 401, 403, 404, 429):  # rejected before any generation: nothing was billed
             _add_usage(conn, -reserved, key)
+        raise
+    except ReasoningOverflow as e:
+        _add_usage(conn, e.used - reserved, key)
         raise
     _add_usage(conn, max(0, used) - reserved, key)
     return obj
@@ -392,18 +410,29 @@ def test_connection(conn, secret):
         out["latency_ms"] = int((time.time() - t0) * 1000)
         out["tokens"] = used
         _add_usage(conn, used)
+        if out["latency_ms"] > 20000:
+            out["warnings"].append(f"Slow reply ({out['latency_ms'] // 1000} s). Free models queue; summaries may take up to {FREE_TIMEOUT_S} s.")
         out["ok"] = isinstance(obj, dict) and obj.get("ok") is True
         out["message"] = (f"Connected. {out['model']} answered in {out['latency_ms']} ms." if out["ok"]
                           else "Connected, but the model did not follow the JSON instruction; try another model.")
     except ProviderError as e:
         out["latency_ms"] = int((time.time() - t0) * 1000)
         detail = sanitize((e.detail or "").replace(cfg.get("api_key") or "\x00", "***"), 200)
+        if e.code == 404 and "data policy" in (e.detail or ""):
+            out["message"] = ("OpenRouter blocked this free model because of your account's privacy settings. Free models need "
+                              "'allow free endpoints that may train on inputs' at openrouter.ai/settings/privacy, or pick another model.")
+            out["http_status"] = 404
+            return out
         out["message"] = {401: "API key rejected. Paste the whole key again (Groq keys start with gsk_, OpenRouter with sk-or-).",
                           403: "API key not allowed to use this model or endpoint.",
                           404: f"Model '{out['model']}' not found at this provider. Pick another model.",
                           429: "Rate limit reached. Free tiers have minute and daily caps; try again later.",
                           }.get(e.code, f"{e}" + (f": {detail}" if detail else ""))
         out["http_status"] = e.code
+    except ReasoningOverflow as e:
+        _add_usage(conn, e.used)
+        out["tokens"] = e.used
+        out["message"] = f"Connected, but the {e}. Pick a non-thinking model, or try again (openrouter/free picks a different model each time)."
     except (ValueError, KeyError, IndexError, TypeError):
         out["message"] = "Connected, but the reply was not valid JSON; try another model."
     return out
@@ -483,11 +512,17 @@ def complete(cfg, task, data, schema=None):
     p = cfg["provider"]
     if p in OPENAI_STYLE:
         base, model = FREE.get(p, (cfg["base_url"] or "https://api.openai.com", "gpt-4o-mini"))
-        r = _post_json(base.rstrip("/") + "/v1/chat/completions",
-                       {"model": cfg["model"] or model, "response_format": {"type": "json_object"}, "max_tokens": MAX_OUTPUT_TOKENS,
-                        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]},
-                       {"Authorization": "Bearer " + cfg["api_key"]})
-        return _json_reply(r["choices"][0]["message"].get("content")), int(r.get("usage", {}).get("total_tokens", len(user) // 4 + 700))
+        model = cfg["model"] or model
+        body = {"model": model, "response_format": {"type": "json_object"}, "max_tokens": _out_tokens(cfg),
+                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]}
+        if p == "groq" and model.startswith("openai/gpt-oss"):
+            body["reasoning_effort"] = "low"  # Groq's gpt-oss models think by default; keep it short
+        r = _post_json(base.rstrip("/") + "/v1/chat/completions", body, {"Authorization": "Bearer " + cfg["api_key"]},
+                       timeout=FREE_TIMEOUT_S if p in FREE else 60)
+        ch, used = r["choices"][0], int(r.get("usage", {}).get("total_tokens", len(user) // 4 + 700))
+        if not (ch["message"].get("content") or "").strip() and ch.get("finish_reason") == "length":
+            raise ReasoningOverflow(f"model '{r.get('model', model)}' used its whole output allowance on hidden reasoning and gave no answer", used)
+        return _json_reply(ch["message"].get("content")), used
     if p == "anthropic":
         r = _post_json((cfg["base_url"] or "https://api.anthropic.com").rstrip("/") + "/v1/messages",
                        {"model": cfg["model"] or "claude-haiku-5-5", "max_tokens": MAX_OUTPUT_TOKENS, "system": SYSTEM,

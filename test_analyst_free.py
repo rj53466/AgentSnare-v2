@@ -88,7 +88,7 @@ assert "198.51.100.9" not in json.dumps(H.seen[2])  # ping only, no incident fac
 plan.append((401, '{"error": "Invalid API Key or-key-456"}'))
 t = analyst.test_connection(db, SEC)
 assert not t["ok"] and t["http_status"] == 401 and "rejected" in t["message"] and "or-key-456" not in json.dumps(t), t
-analyst.put_config(db, SEC, {"provider": "openrouter", "daily_token_cap": 50000})
+analyst.put_config(db, SEC, {"provider": "openrouter", "api_key": "or-key-789", "daily_token_cap": 50000})
 before = analyst.tokens_used(db)
 plan.append((401, "{}"))
 analyst.summarize(db, SEC, "inc1")
@@ -97,3 +97,25 @@ analyst.put_config(db, SEC, {"provider": "none"})
 assert analyst.test_connection(db, SEC)["ok"] is False
 srv.shutdown()
 print("analyst free providers ok")
+
+# thinking model that runs out of output allowance -> clear message, real usage counted (not the full reservation)
+analyst.put_config(db, SEC, {"provider": "openrouter", "api_key": "or-key-789", "daily_token_cap": 50000})
+
+
+class R(H):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        out = json.dumps({"model": "think/x:free", "choices": [{"message": {"content": ""}, "finish_reason": "length"}], "usage": {"total_tokens": 1452}}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+
+
+srv2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), R)
+threading.Thread(target=srv2.serve_forever, daemon=True).start()
+analyst.FREE["openrouter"] = (f"http://127.0.0.1:{srv2.server_address[1]}", "openrouter/free")
+before = analyst.tokens_used(db)
+r = analyst.summarize(db, SEC, "inc1")
+assert r["source"] == "template" and "reasoning" in r["notice"] and analyst.tokens_used(db) - before == 1452, (r, analyst.tokens_used(db) - before)
+t = analyst.test_connection(db, SEC)
+assert not t["ok"] and "reasoning" in t["message"], t
+srv2.shutdown()
+print("reasoning overflow ok")
