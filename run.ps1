@@ -16,7 +16,8 @@ $secretFile = Join-Path $PSScriptRoot ".agentsnare_secret"
 if (-not $env:AGENTSNARE_SECRET) {
     if (-not (Test-Path $secretFile)) {
         Set-Content -Path $secretFile -Value (New-Secret 32) -Encoding ascii -NoNewline
-        icacls $secretFile /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name  # DOMAIN\user; a bare name can resolve to the PC account
+        icacls $secretFile /inheritance:r /grant:r "${me}:F" | Out-Null
     }
     $env:AGENTSNARE_SECRET = (Get-Content $secretFile -Raw).Trim()
 }
