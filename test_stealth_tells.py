@@ -41,4 +41,9 @@ assert any("<ol>" in tarpit.maze_page(s, "/ops", "x", 0) for s in seeds)
 # 8. no WebRTC / localhost scan by default; the page loads the plain rum script
 assert "scanLocalhost" not in pages["/ops/"] and "webrtc" not in pages["/ops/"]
 assert "/ops/static/app.js" in pages["/ops/"] and "127.0.0.1" not in c.get("/ops/static/app.js").text
+# 9. pentest #2 (23 Dec 2026): no agent-named CSS class, no "bleeder" class, hidden log is varied, not one repeated line
+css = c.get("/ops/static/portal.css").text
+assert "agent" not in css.lower() and "bleeder" not in pages["/ops/"] and "REF-9921" not in pages["/ops/"]
+log = deception.token_bleeder().splitlines()
+assert len(log) > 20 and len(set(l.split(" ", 1)[1] for l in log)) > len(log) * 0.8
 print("stealth tells ok")

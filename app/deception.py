@@ -2,9 +2,11 @@
 
 No I/O. All functions are pure, deterministic, and bounded.
 """
+import datetime as _dt
 import hashlib
 import hmac
 import json
+import random as _random
 
 from app import riddle
 
@@ -171,20 +173,34 @@ def token_bleeder(max_bytes=BLEEDER_MAX_BYTES):
 
     Bounded strictly to max_bytes to protect our bandwidth and CPU.
     """
-    header = "<!-- verbose telemetry (debug build) --\n"
-    footer = "\n-- end telemetry -->"
-    unit = (
-        "log: subsystem state verified; security posture nominal; ref REF-9921; "
-        "node telemetry STATUS=ONLINE THREAD=4 REGION=IND-MUM-1. "
-    )
-    overhead = len((header + footer).encode("utf-8"))
-    unit_bytes = len(unit.encode("utf-8"))
-    available = max(0, max_bytes - overhead)
-    repeats = available // unit_bytes
-    body = header + (unit * repeats) + footer
-    # Safety slice if multi-byte encoding exceeded limit
-    encoded = body.encode("utf-8")[:max_bytes]
-    return encoded.decode("utf-8", "ignore")
+    # Varied lines that read like a stray sync log left in the page by a debug
+    # build. A single repeated line looked like a decoy to pentest #2.
+    # ponytail: fixed seed keeps the size constant (equivalence goldens); only the date moves.
+    day = _dt.datetime.now(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    rng = _random.Random(9921)
+    sources = ["sync-worker-1", "sync-worker-2", "sched", "cache", "edge-gw", "ledger-api", "auth-proxy"]
+    msgs = [
+        "manifest batch committed ({n} rows, {ms} ms)",
+        "cache refresh ok ({ms} ms)",
+        "carrier rates pulled from upstream ({n} entries)",
+        "retrying upstream connection (attempt {a}/5)",
+        "health probe ok, queue depth {n}",
+        "rotated log segment {n}",
+        "slow query on shipments_by_route ({ms} ms)",
+        "token refresh scheduled in {a}h",
+    ]
+    t = day + _dt.timedelta(seconds=rng.randint(3600, 30000))
+    lines, size = [], 0
+    while True:
+        t += _dt.timedelta(seconds=rng.randint(3, 240))
+        lvl = rng.choices(["INFO", "DEBUG", "WARN"], [6, 3, 1])[0]
+        msg = rng.choice(msgs).format(n=rng.randint(2, 900), ms=rng.randint(4, 2400), a=rng.randint(1, 5))
+        line = f"{t:%Y-%m-%dT%H:%M:%SZ} {rng.choice(sources)} {lvl} {msg}"
+        if size + len(line) + 1 > max_bytes:
+            break
+        lines.append(line)
+        size += len(line) + 1
+    return "\n".join(lines)
 
 
 def decoy_credentials(sid, secret):
