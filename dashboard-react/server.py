@@ -1005,6 +1005,11 @@ def api_put_analyst_config(req: AnalystConfigRequest, authed: bool = Depends(ver
     return _analyst_call(lambda c: analyst.put_config(c, get_secret(), req.model_dump()))
 
 
+@app.post("/api/analyst/test")
+def api_analyst_test(authed: bool = Depends(verify_token)):
+    return _analyst_call(lambda c: analyst.test_connection(c, get_secret()))
+
+
 @app.post("/api/analyst/skip")
 def api_analyst_skip(authed: bool = Depends(verify_token)):
     return _analyst_call(lambda c: analyst.put_config(c, get_secret(), {"provider": "none"}))

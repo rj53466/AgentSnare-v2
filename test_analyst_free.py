@@ -78,5 +78,22 @@ plan.append((200, json.dumps({"summary": "s", "key_points": []})))
 analyst.summarize(db, SEC, "inc1")
 assert H.seen[2]["model"] == "google/gemma-4-31b-it:free"
 assert analyst._json_reply('{"a": 1}') == {"a": 1}
+
+# Test connection: success, rejected key (with refund of the reservation), cap warning, nothing from incidents sent
+analyst.put_config(db, SEC, {"provider": "openrouter", "daily_token_cap": 2000})
+plan.append((200, '{"ok": true}'))
+t = analyst.test_connection(db, SEC)
+assert t["ok"] and "Connected" in t["message"] and t["latency_ms"] is not None and any("below" in w for w in t["warnings"]), t
+assert "198.51.100.9" not in json.dumps(H.seen[2])  # ping only, no incident facts
+plan.append((401, '{"error": "Invalid API Key or-key-456"}'))
+t = analyst.test_connection(db, SEC)
+assert not t["ok"] and t["http_status"] == 401 and "rejected" in t["message"] and "or-key-456" not in json.dumps(t), t
+analyst.put_config(db, SEC, {"provider": "openrouter", "daily_token_cap": 50000})
+before = analyst.tokens_used(db)
+plan.append((401, "{}"))
+analyst.summarize(db, SEC, "inc1")
+assert analyst.tokens_used(db) == before, "rejected request must not eat the daily budget"
+analyst.put_config(db, SEC, {"provider": "none"})
+assert analyst.test_connection(db, SEC)["ok"] is False
 srv.shutdown()
 print("analyst free providers ok")

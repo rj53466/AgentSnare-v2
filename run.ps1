@@ -10,7 +10,16 @@ function New-Secret($n) {
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
     -join ($b | ForEach-Object { '{0:x2}' -f $_ })
 }
-if (-not $env:AGENTSNARE_SECRET) { $env:AGENTSNARE_SECRET = New-Secret 32 }
+# The secret encrypts stored provider/SIEM keys, so it must survive restarts: keep it in a local,
+# gitignored file readable only by this Windows user (created on first run).
+$secretFile = Join-Path $PSScriptRoot ".agentsnare_secret"
+if (-not $env:AGENTSNARE_SECRET) {
+    if (-not (Test-Path $secretFile)) {
+        Set-Content -Path $secretFile -Value (New-Secret 32) -Encoding ascii -NoNewline
+        icacls $secretFile /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+    }
+    $env:AGENTSNARE_SECRET = (Get-Content $secretFile -Raw).Trim()
+}
 if (-not $env:AGENTSNARE_INGEST_TOKEN) { $env:AGENTSNARE_INGEST_TOKEN = New-Secret 16 }
 if (-not $env:AGENTSNARE_PREFIX) { $env:AGENTSNARE_PREFIX = "/ops" }
 # SIEM_WEBHOOK=<url> before launch = every T3 export is also POSTed there (dashboard toggle can still turn it off).

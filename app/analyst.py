@@ -330,6 +330,12 @@ class DailyBudgetExceeded(RuntimeError):
     pass
 
 
+class ProviderError(RuntimeError):
+    def __init__(self, msg, code=None, detail=""):
+        super().__init__(msg)
+        self.code, self.detail = code, detail
+
+
 def _provider_input(task, data):
     return json.dumps({"task": task, "data": data}, ensure_ascii=True)
 
@@ -348,9 +354,59 @@ def _budgeted_complete(conn, cfg, task, data, schema=None):
     ).rowcount:
         raise DailyBudgetExceeded("Daily AI token cap leaves insufficient budget for this request")
     # A failed request may already have been billed. Keep its reservation if usage is unavailable.
-    obj, used = complete(cfg, task, data, schema)
+    try:
+        obj, used = complete(cfg, task, data, schema)
+    except ProviderError as e:
+        if e.code in (400, 401, 403, 404):  # rejected before any generation: nothing was billed
+            _add_usage(conn, -reserved, key)
+        raise
     _add_usage(conn, max(0, used) - reserved, key)
     return obj
+
+
+SUMMARY_TOKENS_EST = 3500  # roughly what one incident summary reserves
+
+
+def effective_model(cfg):
+    return cfg["model"] or {"openai": "gpt-4o-mini", "anthropic": "claude-haiku-5-5", "ollama": "llama3.1",
+                            "bedrock": "anthropic.claude-haiku-5-5", "vertex": "gemini-2.0-flash",
+                            **{p: m for p, (_, m) in FREE.items()}}.get(cfg["provider"], "")
+
+
+def test_connection(conn, secret):
+    """One tiny request (no incident data) to prove key, model and JSON replies work. Plain-language result."""
+    cfg = get_config(conn, secret)
+    out = {"ok": False, "provider": cfg["provider"], "model": effective_model(cfg), "data_goes_to": view(cfg)["data_goes_to"],
+           "latency_ms": None, "tokens": 0, "warnings": []}
+    if cfg["provider"] == "none":
+        out["message"] = "No AI provider selected; the analyst uses templates."
+        return out
+    if cfg["daily_token_cap"] < SUMMARY_TOKENS_EST:
+        out["warnings"].append(f"Daily token cap {cfg['daily_token_cap']} is below what one summary needs (~{SUMMARY_TOKENS_EST}); raise it to at least {SUMMARY_TOKENS_EST * 3}.")
+    left = cfg["daily_token_cap"] - tokens_used(conn)
+    if left < SUMMARY_TOKENS_EST:
+        out["warnings"].append(f"Only {max(0, left)} tokens left today; summaries will use templates until the cap resets (00:00 UTC) or is raised.")
+    t0 = time.time()
+    try:
+        obj, used = complete(cfg, 'Connection test. Reply with exactly {"ok": true}.', {"ping": 1})
+        out["latency_ms"] = int((time.time() - t0) * 1000)
+        out["tokens"] = used
+        _add_usage(conn, used)
+        out["ok"] = isinstance(obj, dict) and obj.get("ok") is True
+        out["message"] = (f"Connected. {out['model']} answered in {out['latency_ms']} ms." if out["ok"]
+                          else "Connected, but the model did not follow the JSON instruction; try another model.")
+    except ProviderError as e:
+        out["latency_ms"] = int((time.time() - t0) * 1000)
+        detail = sanitize((e.detail or "").replace(cfg.get("api_key") or "\x00", "***"), 200)
+        out["message"] = {401: "API key rejected. Paste the whole key again (Groq keys start with gsk_, OpenRouter with sk-or-).",
+                          403: "API key not allowed to use this model or endpoint.",
+                          404: f"Model '{out['model']}' not found at this provider. Pick another model.",
+                          429: "Rate limit reached. Free tiers have minute and daily caps; try again later.",
+                          }.get(e.code, f"{e}" + (f": {detail}" if detail else ""))
+        out["http_status"] = e.code
+    except (ValueError, KeyError, IndexError, TypeError):
+        out["message"] = "Connected, but the reply was not valid JSON; try another model."
+    return out
 
 
 # ---------------------------------------------------------------------------------------- providers
@@ -383,11 +439,15 @@ def _post_json(url, body, headers, timeout=60):
         with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - scheme validated in put_config
             return json.loads(r.read(1_000_000))
     except urllib.error.HTTPError as e:
+        try:
+            detail = e.read(600).decode("utf-8", "ignore")
+        except OSError:
+            detail = ""
         if e.code == 429:
-            raise RuntimeError("provider rate limit reached (HTTP 429); free tiers have per-minute and daily caps, try again later") from None
-        raise RuntimeError(f"provider returned HTTP {e.code}") from None
+            raise ProviderError("provider rate limit reached (HTTP 429); free tiers have per-minute and daily caps, try again later", 429, detail) from None
+        raise ProviderError(f"provider returned HTTP {e.code}", e.code, detail) from None
     except (OSError, ValueError) as e:
-        raise RuntimeError(f"provider unreachable: {type(e).__name__}") from None
+        raise ProviderError(f"provider unreachable: {type(e).__name__}") from None
 
 
 def _json_reply(text):

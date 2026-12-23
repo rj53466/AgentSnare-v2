@@ -28,6 +28,7 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [freeModels, setFreeModels] = useState<string[]>([]);
+  const [probe, setProbe] = useState<{ ok: boolean; message: string; model: string; latency_ms: number | null; tokens: number; data_goes_to: string; warnings: string[] } | null>(null);
   useEffect(() => { if (form.provider === 'openrouter' && !freeModels.length) api('/api/analyst/free-models').then((r) => setFreeModels(r.models || [])).catch(() => setFreeModels(['openrouter/free'])); }, [form.provider, freeModels.length, api]);
 
   const load = useCallback(async () => {
@@ -109,12 +110,24 @@ export default function Analyst({ api, incidents }: { api: Api; incidents: Incid
             <datalist id="free-models">{freeModels.map((m) => <option key={m} value={m} />)}</datalist>
             {FREE_HELP[form.provider] && <p className="text-xs text-muted sm:col-span-2">{FREE_HELP[form.provider]} Incident facts (sanitised, no secrets) are sent to this service; free tiers may log or train on them, so use a paid or local model for sensitive data.</p>}
             {aiOn || form.provider !== 'none' ? <>
-              <label className="block text-sm">API key {cfg.has_key && form.provider === cfg.provider ? '(stored, leave blank to keep)' : form.provider === 'ollama' ? '(not needed)' : '(required)'}<input className={input} type="password" autoComplete="off" value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} /></label>
+              <label className="block text-sm">API key {cfg.has_key && form.provider === cfg.provider ? '(stored, leave blank to keep)' : form.provider === 'ollama' ? '(not needed)' : '(required)'}<input className={input} type="password" autoComplete="new-password" name="provider-api-key" placeholder={form.provider === 'groq' ? 'gsk_…' : form.provider === 'openrouter' ? 'sk-or-…' : ''} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} /></label>
               {!FIXED_URL.has(form.provider) && <label className="block text-sm">Base URL {form.provider === 'bedrock' ? '(required, e.g. https://bedrock-runtime.us-east-1.amazonaws.com)' : form.provider === 'ollama' ? '(defaults to local Ollama)' : '(optional)'}<input className={input} value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} /></label>}
             </> : null}
             <label className="block text-sm">Daily token cap<input className={input} type="number" min={1000} value={form.daily_token_cap} onChange={(e) => setForm({ ...form, daily_token_cap: Number(e.target.value) })} /></label>
           </div>
-          <button type="submit" className={button} disabled={busy}>Save</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" className={button} disabled={busy}>Save</button>
+            <button type="button" className={button} disabled={busy || cfg.provider === 'none'} title={cfg.provider === 'none' ? 'Save a provider first' : 'Sends one tiny request with no incident data'}
+              onClick={() => run(async () => { setProbe(null); setProbe(await post('/api/analyst/test')); await load(); })}>Test connection</button>
+            <span className="text-xs text-muted">Tests the saved settings. Save first if you changed anything.</span>
+          </div>
+          {probe && (
+            <div role="status" className={`rounded-lg p-3 text-sm ${probe.ok ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200'}`}>
+              <p className="font-semibold">{probe.ok ? '✓ ' : '✗ '}{probe.message}</p>
+              <p className="text-xs opacity-80">Model {probe.model || '—'} · {probe.data_goes_to}{probe.latency_ms != null ? ` · ${probe.latency_ms} ms` : ''}{probe.tokens ? ` · ${probe.tokens} tokens` : ''}</p>
+              {probe.warnings.map((w) => <p key={w} className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">⚠ {w}</p>)}
+            </div>
+          )}
         </form>
       )}
     </section>
